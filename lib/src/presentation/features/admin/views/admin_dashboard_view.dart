@@ -524,7 +524,7 @@ class _RecentOrderRow extends StatelessWidget {
             children: [
               Expanded(child: titleBlock),
               const SizedBox(width: 16),
-              Flexible(child: amountBlock),
+              amountBlock,
             ],
           );
         },
