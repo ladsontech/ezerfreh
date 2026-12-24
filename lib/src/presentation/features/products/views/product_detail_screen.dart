@@ -1,4 +1,4 @@
-import 'package:cached_network_image/cached_network_image.dart';
+import 'package:ezer_fresh/src/presentation/widgets/product_image.dart';
 import 'package:ezer_fresh/src/core/providers/cart_provider.dart';
 import 'package:ezer_fresh/src/core/providers/product_provider.dart';
 import 'package:ezer_fresh/src/domain/models/product_model.dart';
@@ -221,7 +221,7 @@ class ProductDetailScreen extends ConsumerWidget {
                                       border: Border.all(color: const Color(0xFFE5E4DC)),
                                     ),
                                     clipBehavior: Clip.antiAlias,
-                                    child: _buildProductImage(),
+                                    child: ProductImage(product.imageUrl, iconSize: 64, fullSize: true),
                                   ),
                                 ),
                               ),
@@ -487,7 +487,7 @@ class ProductDetailScreen extends ConsumerWidget {
                   border: Border.all(color: const Color(0xFFE5E4DC)),
                 ),
                 clipBehavior: Clip.antiAlias,
-                child: _buildProductImage(),
+                child: ProductImage(product.imageUrl, iconSize: 64, fullSize: true),
               ),
             ),
           ),
@@ -623,44 +623,6 @@ class ProductDetailScreen extends ConsumerWidget {
     );
   }
 
-  Widget _buildProductImage() {
-    final url = product.imageUrl.trim();
-
-    if (url.isEmpty) {
-      return Container(
-        color: const Color(0xFFF1F8F1),
-        child: const Center(
-          child: Icon(
-            Icons.shopping_basket_outlined,
-            size: 64,
-            color: Color(0xFFA5D6A7),
-          ),
-        ),
-      );
-    }
-
-    if (url.startsWith('http://') || url.startsWith('https://')) {
-      return CachedNetworkImage(
-        imageUrl: url,
-        fit: BoxFit.cover,
-        placeholder: (context, url) => Container(
-          color: const Color(0xFFF1F8F1),
-          child: const Center(
-            child: CircularProgressIndicator(color: Color(0xFF2E7D32)),
-          ),
-        ),
-        errorWidget: (context, url, error) => Container(
-          color: const Color(0xFFF1F8F1),
-          child: const Center(
-            child: Icon(Icons.broken_image, size: 64, color: Color(0xFFA5D6A7)),
-          ),
-        ),
-      );
-    }
-
-    return Image.asset(url, fit: BoxFit.cover);
-  }
-
   Widget _buildAddToCartButton(BuildContext context, WidgetRef ref) {
     return SizedBox(
       height: 52,
@@ -712,7 +674,7 @@ class _RelatedProductRow extends ConsumerWidget {
                 border: Border.all(color: const Color(0xFFE5E4DC)),
               ),
               clipBehavior: Clip.antiAlias,
-              child: _buildThumb(product.imageUrl),
+              child: ProductImage(product.imageUrl),
             ),
             const SizedBox(width: 14),
             Expanded(
@@ -752,19 +714,5 @@ class _RelatedProductRow extends ConsumerWidget {
         ),
       ),
     );
-  }
-
-  Widget _buildThumb(String url) {
-    if (url.isEmpty) {
-      return const Icon(Icons.shopping_basket_outlined, color: Colors.grey, size: 24);
-    }
-    if (url.startsWith('http')) {
-      return CachedNetworkImage(
-        imageUrl: url,
-        fit: BoxFit.cover,
-        errorWidget: (_, __, ___) => const Icon(Icons.broken_image, size: 24),
-      );
-    }
-    return Image.asset(url, fit: BoxFit.cover);
   }
 }

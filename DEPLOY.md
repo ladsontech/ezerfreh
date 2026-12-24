@@ -35,7 +35,7 @@ lists can show an error.
 ## 3. Web
 
 ```bash
-flutter build web --release
+flutter build web --release --wasm
 ```
 
 ```bash

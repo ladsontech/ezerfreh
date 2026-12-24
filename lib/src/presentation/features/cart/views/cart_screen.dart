@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:cached_network_image/cached_network_image.dart';
+import 'package:ezer_fresh/src/presentation/widgets/product_image.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:ezer_fresh/src/core/providers/providers.dart';
 import 'package:ezer_fresh/src/core/providers/product_provider.dart';
@@ -609,7 +609,7 @@ class _CartItemRow extends ConsumerWidget {
                 borderRadius: BorderRadius.circular(8),
               ),
               clipBehavior: Clip.hardEdge,
-              child: _cartItemImage(product.imageUrl),
+              child: ProductImage(product.imageUrl),
             ),
             const SizedBox(width: 16),
             Expanded(
@@ -662,28 +662,6 @@ class _CartItemRow extends ConsumerWidget {
       ),
     );
   }
-}
-
-Widget _cartItemImage(String url) {
-  if (url.isEmpty || url.startsWith('assets/')) {
-    return const Icon(Icons.shopping_basket_outlined, color: Colors.grey);
-  }
-  return CachedNetworkImage(
-    imageUrl: url,
-    fit: BoxFit.cover,
-    placeholder: (context, url) => Container(
-      color: Colors.grey[100],
-      child: const Center(
-        child: SizedBox(
-          height: 15,
-          width: 15,
-          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.green),
-        ),
-      ),
-    ),
-    errorWidget: (context, url, error) =>
-        const Icon(Icons.broken_image, color: Colors.grey),
-  );
 }
 
 /// Fixed bottom checkout bar used on narrow (phone-width) layouts.

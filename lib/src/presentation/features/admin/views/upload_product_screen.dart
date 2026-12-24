@@ -85,7 +85,13 @@ class _UploadProductScreenState extends ConsumerState<UploadProductScreen> {
   }
 
   Future<void> _pickImage() async {
-    final pickedFile = await _picker.pickImage(source: ImageSource.gallery);
+    final pickedFile = await _picker.pickImage(
+      source: ImageSource.gallery,
+      // Phone photos are several MB. This is plenty for the product page.
+      maxWidth: 1000,
+      maxHeight: 1000,
+      imageQuality: 80,
+    );
     if (pickedFile != null) {
       final bytes = await pickedFile.readAsBytes();
       setState(() {

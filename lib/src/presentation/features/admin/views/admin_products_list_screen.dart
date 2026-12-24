@@ -1,4 +1,4 @@
-import 'package:cached_network_image/cached_network_image.dart';
+import 'package:ezer_fresh/src/presentation/widgets/product_image.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:ezer_fresh/src/core/providers/product_provider.dart';
 import 'package:ezer_fresh/src/domain/models/product_model.dart';
@@ -280,7 +280,7 @@ class _AdminProductsListScreenState
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          AspectRatio(aspectRatio: 1.3, child: _ProductImage(product: product)),
+          AspectRatio(aspectRatio: 1.3, child: ProductImage(product.imageUrl)),
           Padding(
             padding: const EdgeInsets.all(12),
             child: Column(
@@ -330,7 +330,7 @@ class _ProductNameCell extends StatelessWidget {
           height: 54,
           child: ClipRRect(
             borderRadius: BorderRadius.circular(8),
-            child: _ProductImage(product: product),
+            child: ProductImage(product.imageUrl),
           ),
         ),
         const SizedBox(width: 12),
@@ -431,43 +431,4 @@ class _ProductActions extends ConsumerWidget {
   }
 }
 
-class _ProductImage extends StatelessWidget {
-  final Product product;
 
-  const _ProductImage({required this.product});
-
-  @override
-  Widget build(BuildContext context) {
-    final imageUrl = product.imageUrl.trim();
-    if (imageUrl.startsWith('http://') || imageUrl.startsWith('https://')) {
-      return CachedNetworkImage(
-        imageUrl: imageUrl,
-        fit: BoxFit.cover,
-        maxWidthDiskCache: 300,
-        placeholder: (context, url) =>
-            const Center(child: CircularProgressIndicator(strokeWidth: 2)),
-        errorWidget: (context, url, error) => const _ProductImageFallback(),
-      );
-    }
-    if (imageUrl.isNotEmpty && !imageUrl.contains('placeholder')) {
-      return Image.asset(
-        imageUrl,
-        fit: BoxFit.cover,
-        errorBuilder: (_, __, ___) => const _ProductImageFallback(),
-      );
-    }
-    return const _ProductImageFallback();
-  }
-}
-
-class _ProductImageFallback extends StatelessWidget {
-  const _ProductImageFallback();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      color: const Color(0xFFF2F6F0),
-      child: const Icon(Icons.shopping_basket_outlined, color: Colors.grey),
-    );
-  }
-}
