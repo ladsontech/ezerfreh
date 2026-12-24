@@ -1,7 +1,7 @@
 name: ezer_fresh
 description: "A new Flutter project for Ezer Fresh, a fruits and vegetables delivery service."
 publish_to: 'none'
-version: 1.1.2+18
+version: 1.2.0+19
 
 environment:
   sdk: ^3.9.0
@@ -33,6 +33,7 @@ dependencies:
   cached_network_image: ^3.4.1
   google_sign_in: ^7.2.0
   shared_preferences: ^2.5.3
+  cloud_functions: ^6.5.1
 
 dev_dependencies:
   flutter_test:
@@ -62,5 +63,7 @@ flutter:
     - assets/spices.png
     - assets/tent.png
     - assets/banners/
+    # Read by google_fonts, so text never waits on a font download.
+    - assets/fonts/
     - assets/onboarding/
     - assets/status/

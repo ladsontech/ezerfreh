@@ -105,16 +105,28 @@ service cloud.firestore {
       // Anyone can view products
       allow read: if true;
 
-      // Only authenticated users can write products
-      allow write: if isSignedIn();
+      // Checkout charges the price stored here, so only admins may change it.
+      allow write: if isAdmin();
     }
 
     // Orders Collection
     match /orders/{orderId} {
       allow read: if isOrderOwner() || isOrderStaff();
-      allow create: if isNewOrderOwner();
+      // Paid orders are created by Cloud Functions once MarzPay confirms the
+      // money arrived. App versions from before online payments still create
+      // unpaid orders directly, but a client may never claim a payment itself.
+      allow create: if isNewOrderOwner() &&
+        !request.resource.data.keys().hasAny([
+          'paymentMethod', 'paymentStatus', 'paymentId', 'paidAt'
+        ]);
       allow update: if isOrderStaff() && isOrderStatusUpdate();
       allow delete: if isAdmin();
+    }
+
+    // Payments are written only by Cloud Functions.
+    match /payments/{paymentId} {
+      allow read: if isOrderOwner() || isAdmin();
+      allow write: if false;
     }
   }
 }

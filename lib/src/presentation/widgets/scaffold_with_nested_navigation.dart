@@ -101,9 +101,19 @@ class ScaffoldWithNestedNavigation extends ConsumerWidget {
           label: 'Dashboard',
         ),
         _NavItem(
+          icon: Icons.receipt_long_outlined,
+          selectedIcon: Icons.receipt_long,
+          label: 'Orders',
+        ),
+        _NavItem(
           icon: Icons.inventory_2_outlined,
           selectedIcon: Icons.inventory_2,
           label: 'Products',
+        ),
+        _NavItem(
+          icon: Icons.people_outline,
+          selectedIcon: Icons.people,
+          label: 'Users',
         ),
         _NavItem(
           icon: Icons.person_outline,

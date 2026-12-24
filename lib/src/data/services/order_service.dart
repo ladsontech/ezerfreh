@@ -8,7 +8,7 @@ class OrderService {
   final FirebaseFirestore _firestore;
 
   OrderService({FirebaseFirestore? firestore})
-      : _firestore = firestore ?? FirebaseFirestore.instance;
+    : _firestore = firestore ?? FirebaseFirestore.instance;
 
   Future<void> updateStatus(
     String orderId,
@@ -38,16 +38,34 @@ class OrderService {
     final next = current.nextRiderStatus;
     if (next == null) return;
 
-    final data = <String, dynamic>{
-      'status': next.label,
-      'updatedAt': FieldValue.serverTimestamp(),
-    };
+    final orderRef = _firestore.collection('orders').doc(orderId);
+    await _firestore.runTransaction((transaction) async {
+      // Check the live order, so two riders can't take the same delivery and a
+      // double tap can't skip a step.
+      final order = await transaction.get(orderRef);
+      final assignedTo = order.data()?['riderId'] as String?;
+      if (assignedTo != null && assignedTo != riderId) {
+        throw const OrderTakenException();
+      }
+      final status = OrderStatus.fromString(
+        order.data()?['status'] as String? ?? '',
+      );
+      if (status != current) return;
 
-    if (next == OrderStatus.assigned) {
-      data['riderId'] = riderId;
-      data['assignedAt'] = FieldValue.serverTimestamp();
-    }
-
-    await _firestore.collection('orders').doc(orderId).update(data);
+      transaction.update(orderRef, {
+        'status': next.label,
+        'updatedAt': FieldValue.serverTimestamp(),
+        if (assignedTo == null) 'riderId': riderId,
+        if (next == OrderStatus.assigned)
+          'assignedAt': FieldValue.serverTimestamp(),
+      });
+    });
   }
+}
+
+class OrderTakenException implements Exception {
+  const OrderTakenException();
+
+  @override
+  String toString() => 'Another rider has already taken this order.';
 }

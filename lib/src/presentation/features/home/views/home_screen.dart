@@ -19,6 +19,9 @@ class HomeScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final categories = ref.watch(categoriesProvider);
     final searchQuery = ref.watch(searchQueryProvider);
+    final hasCartItems = ref.watch(
+      cartProvider.select((items) => items.isNotEmpty),
+    );
 
     return Scaffold(
       backgroundColor: const Color(0xFFFAF9F4),
@@ -82,7 +85,7 @@ class HomeScreen extends ConsumerWidget {
               _buildFeaturedProductsGrid(context, ref, '2'),
               SliverPadding(
                 padding: EdgeInsets.only(
-                  bottom: ref.watch(cartProvider).isNotEmpty ? 180.0 : 32.0,
+                  bottom: hasCartItems ? 180.0 : 32.0,
                 ),
               ),
             ],
@@ -175,7 +178,6 @@ class HomeScreen extends ConsumerWidget {
               const Expanded(child: _LocationBar()),
               const SizedBox(width: 16),
               Container(
-                padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
                   color: Colors.white,
                   shape: BoxShape.circle,
@@ -187,10 +189,14 @@ class HomeScreen extends ConsumerWidget {
                     ),
                   ],
                 ),
-                child: const Icon(
-                  Icons.notifications_none,
-                  color: Colors.black87,
-                  size: 22,
+                child: IconButton(
+                  tooltip: 'My orders',
+                  onPressed: () => context.go('/orders'),
+                  icon: const Icon(
+                    Icons.notifications_none,
+                    color: Colors.black87,
+                    size: 22,
+                  ),
                 ),
               ),
             ],
@@ -688,10 +694,10 @@ class _BannerCarouselState extends State<_BannerCarousel> {
   late final Timer _timer;
 
   final List<String> _banners = [
-    'assets/banners/vegetables_banner.png',
-    'assets/banners/fruits_banner.png',
-    'assets/banners/spices_banner (1).png',
-    'assets/banners/delivery_banner.png',
+    'assets/banners/vegetables_banner.webp',
+    'assets/banners/fruits_banner.webp',
+    'assets/banners/spices_banner.webp',
+    'assets/banners/delivery_banner.webp',
   ];
 
   @override
@@ -732,7 +738,9 @@ class _BannerCarouselState extends State<_BannerCarousel> {
       children: [
         SizedBox(
           height: isDesktop ? 240 : 160,
-          child: PageView.builder(
+          // Keeps the sliding banner from repainting the rest of the page.
+          child: RepaintBoundary(
+            child: PageView.builder(
             controller: _pageController,
             onPageChanged: (index) => setState(() => _currentIndex = index),
             itemCount: _banners.length,
@@ -748,6 +756,7 @@ class _BannerCarouselState extends State<_BannerCarousel> {
                 ),
               );
             },
+          ),
           ),
         ),
         const SizedBox(height: 12),

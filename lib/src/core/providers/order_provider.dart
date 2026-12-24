@@ -1,23 +1,13 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:ezer_fresh/src/domain/models/order_model.dart';
+import 'package:ezer_fresh/src/domain/models/order_status.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 Stream<List<OrderModel>> _ordersFromQuery(Query query) {
   return query.snapshots().map(
-        (snapshot) =>
-            snapshot.docs.map((doc) => OrderModel.fromFirestore(doc)).toList(),
-      );
-}
-
-Future<List<OrderModel>> _fetchOrdersFromQuery(Query query) async {
-  try {
-    // Try cached first, fallback to server
-    final snapshot = await query.get(const GetOptions(source: Source.serverAndCache));
-    return snapshot.docs.map((doc) => OrderModel.fromFirestore(doc)).toList();
-  } catch (_) {
-    final cached = await query.get(const GetOptions(source: Source.cache));
-    return cached.docs.map((doc) => OrderModel.fromFirestore(doc)).toList();
-  }
+    (snapshot) =>
+        snapshot.docs.map((doc) => OrderModel.fromFirestore(doc)).toList(),
+  );
 }
 
 final adminOrdersProvider = StreamProvider<List<OrderModel>>((ref) {
@@ -25,12 +15,9 @@ final adminOrdersProvider = StreamProvider<List<OrderModel>>((ref) {
     FirebaseFirestore.instance
         .collection('orders')
         .orderBy('createdAt', descending: true)
-        .limit(30),
+        .limit(300),
   );
 });
-
-/// All orders for riders — real-time feed of active orders in the system.
-final riderOrdersProvider = adminOrdersProvider;
 
 final customerOrdersProvider = StreamProvider.family<List<OrderModel>, String>((
   ref,
@@ -45,36 +32,37 @@ final customerOrdersProvider = StreamProvider.family<List<OrderModel>, String>((
   );
 });
 
-/// Active orders require real-time streaming
-final activeDeliveryOrdersProvider = StreamProvider<List<OrderModel>>((ref) {
-  const activeStatuses = [
-    'Processing',
-    'Ready for Pickup',
-    'Assigned',
-    'Picked Up',
-    'On the Way',
-    'Out for Delivery',
-    'Arrived',
-  ];
-
+/// Every order still in progress. Filtered on the server, so an order can't drop
+/// off the riders' queue just because newer ones came in.
+final riderOrdersProvider = StreamProvider<List<OrderModel>>((ref) {
   return _ordersFromQuery(
     FirebaseFirestore.instance
         .collection('orders')
-        .where('status', whereIn: activeStatuses)
+        .where(
+          'status',
+          whereIn: [
+            for (final status in OrderStatus.values)
+              if (status.isActive) status.label,
+            'Out for Delivery', // Older name for "On the Way".
+          ],
+        )
         .orderBy('createdAt', descending: true)
-        .limit(30),
+        .limit(200),
   );
 });
 
-/// Completed rider history loaded with query limit to prevent massive read costs
-final riderHistoryProvider = FutureProvider<List<OrderModel>>((ref) async {
-  const completedStatuses = ['Completed', 'Cancelled'];
-
-  return _fetchOrdersFromQuery(
+/// Finished orders delivered by one rider.
+final riderHistoryProvider = StreamProvider.family<List<OrderModel>, String>((
+  ref,
+  riderId,
+) {
+  return _ordersFromQuery(
     FirebaseFirestore.instance
         .collection('orders')
-        .where('status', whereIn: completedStatuses)
+        .where('riderId', isEqualTo: riderId)
         .orderBy('createdAt', descending: true)
-        .limit(25),
+        .limit(100),
+  ).map(
+    (orders) => orders.where((order) => order.orderStatus.isTerminal).toList(),
   );
 });

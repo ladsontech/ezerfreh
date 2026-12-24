@@ -23,9 +23,13 @@ class _ProductCardState extends ConsumerState<ProductCard> {
   Widget build(BuildContext context) {
     final product = widget.product;
     final currencyFormat = NumberFormat('#,##0');
-    final cartItems = ref.watch(cartProvider);
-    final cartIndex = cartItems.indexWhere((i) => i.product.id == product.id);
-    final inCartQty = cartIndex != -1 ? cartItems[cartIndex].quantity : 0;
+    // Only this card's quantity, so adding one item doesn't rebuild every card.
+    final inCartQty = ref.watch(
+      cartProvider.select((items) {
+        final index = items.indexWhere((i) => i.product.id == product.id);
+        return index == -1 ? 0 : items[index].quantity;
+      }),
+    );
 
     return MouseRegion(
       onEnter: (_) => setState(() => _isHovered = true),

@@ -221,11 +221,35 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           StatefulShellBranch(
             routes: [
               GoRoute(
+                path: '/admin/orders',
+                builder: (context, state) => const EzerHeaderScaffold(
+                  title: 'Orders',
+                  subtitle: 'Process orders and assign riders',
+                  body: AdminOrdersScreen(),
+                ),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
                 path: '/admin/products',
                 builder: (context, state) => const EzerHeaderScaffold(
                   title: 'Inventory',
                   subtitle: 'Manage and update products',
                   body: AdminProductsListScreen(isTab: true),
+                ),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/admin/users',
+                builder: (context, state) => const EzerHeaderScaffold(
+                  title: 'Users',
+                  subtitle: 'Sign-ups, newest first',
+                  body: AdminUsersScreen(),
                 ),
               ),
             ],
@@ -346,14 +370,6 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         },
       ),
       GoRoute(
-        path: '/admin/orders',
-        builder: (context, state) => const AdminOrdersScreen(isTab: false),
-      ),
-      GoRoute(
-        path: '/admin/users',
-        builder: (context, state) => const AdminUsersScreen(),
-      ),
-      GoRoute(
         path: '/products',
         builder: (context, state) {
           final category = state.extra as Category?;
@@ -366,6 +382,8 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/product-detail',
+        // The product is passed in memory, so it is gone after a page refresh.
+        redirect: (context, state) => state.extra is Product ? null : '/home',
         builder: (context, state) =>
             ProductDetailScreen(product: state.extra as Product),
       ),

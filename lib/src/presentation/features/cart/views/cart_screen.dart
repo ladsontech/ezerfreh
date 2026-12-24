@@ -3,6 +3,10 @@ import 'dart:async';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:ezer_fresh/src/core/providers/providers.dart';
+import 'package:ezer_fresh/src/core/providers/product_provider.dart';
+import 'package:ezer_fresh/src/data/services/payment_service.dart';
+import 'package:ezer_fresh/src/presentation/features/cart/widgets/mobile_money_sheet.dart';
+import 'package:ezer_fresh/src/presentation/features/cart/widgets/payment_status_dialog.dart';
 import 'package:ezer_fresh/src/presentation/widgets/location_picker.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -11,6 +15,7 @@ import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:intl/intl.dart';
+import 'package:uuid/uuid.dart';
 
 class _DeliveryLocation {
   final String address;
@@ -169,16 +174,8 @@ class CartScreen extends ConsumerWidget {
     );
   }
 
-  Future<void> _placeOrder(
-    BuildContext context,
-    WidgetRef ref,
-    String userId,
-    Map<String, dynamic> profileData,
-    _DeliveryLocation deliveryLocation,
-    List<CartItem> cartItems,
-  ) async {
-    final messenger = ScaffoldMessenger.of(context);
-
+  /// Shows a blocking spinner and returns the function that closes it.
+  VoidCallback _showLoading(BuildContext context) {
     // Keep the dialog's own context so we close exactly that route later.
     // Popping via the screen's context pops whatever happens to sit on top
     // of the navigator, which is how a stuck spinner can end up closing the
@@ -210,78 +207,119 @@ class CartScreen extends ConsumerWidget {
       },
     );
 
-    try {
-      final firestore = FirebaseFirestore.instance;
-      final total = cartItems.fold<double>(
-        0,
-        (total, item) => total + (item.product.price * item.quantity),
-      );
+    return closeLoading;
+  }
 
-      final itemsMap = cartItems
-          .map(
-            (item) => {
-              'productId': item.product.id,
-              'name': item.product.name,
-              'quantity': item.quantity,
-              'price': item.product.price,
-            },
-          )
-          .toList();
+  /// Pays through MarzPay. The server creates the order once the money has
+  /// arrived, so nothing is written to `orders` from here.
+  Future<void> _pay(
+    BuildContext context,
+    WidgetRef ref,
+    String phone,
+    _DeliveryLocation deliveryLocation,
+    List<CartItem> cartItems,
+    double total,
+  ) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final service = ref.read(paymentServiceProvider);
+    final cart = ref.read(cartProvider.notifier);
+    final paymentId = const Uuid().v4();
 
-      final orderData = <String, dynamic>{
-        'userId': userId,
-        'items': itemsMap,
-        'totalAmount': total,
-        'createdAt': FieldValue.serverTimestamp(),
-        'status': 'Pending',
-        'address': deliveryLocation.address,
-        'apartmentSuite': deliveryLocation.apartmentSuite,
-        'latitude': deliveryLocation.latitude,
-        'longitude': deliveryLocation.longitude,
-        // Customer contact info — visible to admin and rider
-        'customerName': profileData['name'] ?? '',
-        'customerPhone': profileData['contact'] ?? '',
-        'customerEmail': profileData['email'] ?? '',
-      };
-
-      // Offline persistence is switched on in main.dart, and that changes
-      // what this Future means: Firestore commits the order to its local
-      // cache straight away (durably — it survives an app restart and syncs
-      // by itself), but only completes this Future once the *server* has
-      // acknowledged the write. On a dropped or weak connection it simply
-      // never completes, which is exactly what left checkout spinning
-      // forever even though the order had been captured.
-      //
-      // So cap the wait. A timeout here means "not yet confirmed by the
-      // server", not "failed" — the order is already safe locally.
-      var pendingSync = false;
-      try {
-        await firestore
-            .collection('orders')
-            .add(orderData)
-            .timeout(const Duration(seconds: 12));
-      } on TimeoutException {
-        pendingSync = true;
-      }
-
-      ref.read(cartProvider.notifier).clear();
-
-      closeLoading();
-      if (!context.mounted) return;
-      _showSuccessDialog(context, pendingSync: pendingSync);
-    } catch (e, stackTrace) {
-      debugPrint('ERROR PLACING ORDER: $e\n$stackTrace');
-      closeLoading();
+    void showError(String message) {
       messenger.showSnackBar(
         SnackBar(
-          content: Text('Failed to place order: $e'),
+          content: Text(message),
           backgroundColor: Colors.red,
+          duration: const Duration(seconds: 6),
         ),
       );
     }
+
+    final closeLoading = _showLoading(context);
+    final PaymentStatus started;
+    try {
+      started = await service.start(
+        paymentId: paymentId,
+        phone: phone,
+        quantities: {
+          for (final item in cartItems) item.product.id: item.quantity,
+        },
+        expectedTotal: total.round(),
+        delivery: {
+          'address': deliveryLocation.address,
+          'apartmentSuite': deliveryLocation.apartmentSuite,
+          'latitude': deliveryLocation.latitude,
+          'longitude': deliveryLocation.longitude,
+        },
+      );
+    } on PaymentException catch (error) {
+      if (error.priceChanged && context.mounted) {
+        try {
+          cart.refreshProducts(await refreshProductsCatalog(ref));
+        } catch (refreshError) {
+          debugPrint('Could not refresh prices: $refreshError');
+        }
+      }
+      closeLoading();
+      showError(error.message);
+      return;
+    } catch (error, stackTrace) {
+      debugPrint('ERROR STARTING PAYMENT: $error\n$stackTrace');
+      closeLoading();
+      showError('The payment could not be started. Please try again.');
+      return;
+    }
+    closeLoading();
+    if (!context.mounted) return;
+
+    final status = await showDialog<PaymentStatus>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => PaymentStatusDialog(
+        service: service,
+        paymentId: paymentId,
+        initial: started,
+      ),
+    );
+
+    switch (status) {
+      case PaymentStatus.completed:
+        cart.removePurchased(cartItems);
+        if (context.mounted) _showSuccessDialog(context);
+      case PaymentStatus.failed:
+        showError('The payment did not go through. Your cart is still here.');
+      case PaymentStatus.review:
+        cart.removePurchased(cartItems);
+        showError(
+          'We received a different amount than expected. Our team will contact you.',
+        );
+      case PaymentStatus.pending || null:
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text(
+              'If you approve the payment, your order will appear in the Orders tab. Please do not pay twice.',
+            ),
+            duration: Duration(seconds: 6),
+          ),
+        );
+        // Keep listening so a late approval still empties the cart.
+        unawaited(
+          service
+              .watch(paymentId)
+              .firstWhere((status) => status != PaymentStatus.pending)
+              .then((status) {
+                if (status == PaymentStatus.completed) {
+                  cart.removePurchased(cartItems);
+                }
+              })
+              .catchError((Object error) {
+                debugPrint('Stopped watching payment: $error');
+              }),
+        );
+    }
   }
 
-  void _showSuccessDialog(BuildContext context, {bool pendingSync = false}) {
+  void _showSuccessDialog(BuildContext context) {
     showDialog(
       context: context,
       barrierDismissible: false,
@@ -297,17 +335,15 @@ class CartScreen extends ConsumerWidget {
             ),
             const SizedBox(height: 16),
             Text(
-              'Order Placed!',
+              'Payment Received!',
               style: GoogleFonts.lato(
                 fontSize: 22,
                 fontWeight: FontWeight.bold,
               ),
             ),
             const SizedBox(height: 8),
-            Text(
-              pendingSync
-                  ? 'Your order is saved and will reach our shop automatically as soon as you are back online. You can track it in the Orders tab.'
-                  : 'Your fresh produce order has been sent to our shop. You can track its progress in the Orders tab.',
+            const Text(
+              'Your fresh produce order has been sent to our shop. You can track its progress in the Orders tab.',
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 24),
@@ -351,7 +387,9 @@ class CartScreen extends ConsumerWidget {
       showDialog(
         context: context,
         builder: (ctx) => AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
           title: Row(
             children: [
               const Icon(Icons.login, color: Color(0xFF2E7D32), size: 28),
@@ -407,14 +445,15 @@ class CartScreen extends ConsumerWidget {
       );
       if (deliveryLocation == null || !context.mounted) return;
 
-      await _placeOrder(
+      final total = ref.read(cartProvider.notifier).total;
+      final phone = await showMobileMoneySheet(
         context,
-        ref,
-        authUser.uid,
-        profileData,
-        deliveryLocation,
-        cartItems,
+        total: total,
+        phone: (profileData['contact'] as String).trim(),
       );
+      if (phone == null || !context.mounted) return;
+
+      await _pay(context, ref, phone, deliveryLocation, cartItems, total);
     }
   }
 
@@ -428,7 +467,10 @@ class CartScreen extends ConsumerWidget {
         ? ref.watch(userProfileProvider(authUser.uid))
         : null;
     final total = ref.read(cartProvider.notifier).total;
-    final itemCount = cartItems.fold<int>(0, (acc, item) => acc + item.quantity);
+    final itemCount = cartItems.fold<int>(
+      0,
+      (acc, item) => acc + item.quantity,
+    );
 
     return Scaffold(
       appBar: AppBar(
@@ -763,7 +805,10 @@ class _OrderSummaryPanel extends StatelessWidget {
               ),
               Text(
                 'UGX ${NumberFormat('#,##0').format(total)}',
-                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ],
           ),

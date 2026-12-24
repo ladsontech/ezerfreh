@@ -1,4 +1,6 @@
+import 'package:ezer_fresh/src/core/providers/order_provider.dart';
 import 'package:ezer_fresh/src/core/providers/providers.dart';
+import 'package:ezer_fresh/src/domain/models/order_status.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -27,7 +29,9 @@ class EzerHeaderScaffold extends ConsumerWidget {
         child: Container(
           decoration: BoxDecoration(
             color: const Color(0xFFF8FAF8),
-            border: Border(bottom: BorderSide(color: Colors.black.withValues(alpha: 0.03))),
+            border: Border(
+              bottom: BorderSide(color: Colors.black.withValues(alpha: 0.03)),
+            ),
           ),
           child: SafeArea(
             bottom: false,
@@ -66,11 +70,10 @@ class EzerHeaderScaffold extends ConsumerWidget {
                   ),
                   if (actions != null) ...actions!,
                   const SizedBox(width: 8),
-                  _buildHeaderIcon(
-                    icon: Icons.notifications_none,
-                    onPressed: () {},
-                  ),
-                  const SizedBox(width: 12),
+                  if (ref.watch(userRoleProvider).value == 'admin') ...[
+                    const _NewOrdersBell(),
+                    const SizedBox(width: 12),
+                  ],
                   _buildHeaderIcon(
                     icon: Icons.logout,
                     color: Colors.redAccent,
@@ -88,27 +91,50 @@ class EzerHeaderScaffold extends ConsumerWidget {
       body: body,
     );
   }
+}
 
-  Widget _buildHeaderIcon({required IconData icon, required VoidCallback onPressed, Color? color}) {
-    return Container(
-      decoration: BoxDecoration(
-        color: Colors.white,
-        shape: BoxShape.circle,
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.04),
-            blurRadius: 8,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      child: IconButton(
-        onPressed: onPressed,
-        icon: Icon(icon, color: color ?? Colors.black87, size: 20),
-        padding: const EdgeInsets.all(8),
-        constraints: const BoxConstraints(),
+/// Shows how many orders are waiting and opens them.
+class _NewOrdersBell extends ConsumerWidget {
+  const _NewOrdersBell();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final waiting = (ref.watch(adminOrdersProvider).value ?? [])
+        .where((order) => order.orderStatus == OrderStatus.pending)
+        .length;
+    return Badge.count(
+      count: waiting,
+      isLabelVisible: waiting > 0,
+      child: _buildHeaderIcon(
+        icon: Icons.notifications_none,
+        onPressed: () => context.go('/admin/orders'),
       ),
     );
   }
 }
 
+Widget _buildHeaderIcon({
+  required IconData icon,
+  required VoidCallback onPressed,
+  Color? color,
+}) {
+  return Container(
+    decoration: BoxDecoration(
+      color: Colors.white,
+      shape: BoxShape.circle,
+      boxShadow: [
+        BoxShadow(
+          color: Colors.black.withValues(alpha: 0.04),
+          blurRadius: 8,
+          offset: const Offset(0, 2),
+        ),
+      ],
+    ),
+    child: IconButton(
+      onPressed: onPressed,
+      icon: Icon(icon, color: color ?? Colors.black87, size: 20),
+      padding: const EdgeInsets.all(8),
+      constraints: const BoxConstraints(),
+    ),
+  );
+}

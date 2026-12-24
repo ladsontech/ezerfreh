@@ -22,34 +22,39 @@ class RiderDashboardScreen extends ConsumerStatefulWidget {
 }
 
 class _RiderDashboardScreenState extends ConsumerState<RiderDashboardScreen> {
-  String _filter = 'Active';
+  static const _mine = 'My deliveries';
+  static const _available = 'Available';
+  static const _upcoming = 'Being prepared';
 
-  static const _filters = [
-    'All',
-    'Active',
-    'Ready for Pickup',
-    'Assigned',
-    'On Route',
-  ];
+  /// Null until the rider picks a tab; see [build] for the default.
+  String? _selected;
 
   @override
   Widget build(BuildContext context) {
     final ordersAsync = ref.watch(riderOrdersProvider);
-    final riderId = ref.watch(authServiceProvider).currentUser?.uid;
+    final riderId = ref.watch(authStateProvider).value?.uid;
 
     return ordersAsync.when(
       data: (allOrders) {
-        final orders = allOrders
-            .where((order) => !order.orderStatus.isTerminal)
-            .toList();
-        final filtered = _filterOrders(orders);
-        final ready = orders
-            .where((order) => order.orderStatus == OrderStatus.readyForPickup)
-            .length;
-        final onRoute = orders.where(_isOnRoute).length;
-        final active = orders
-            .where((order) => order.orderStatus.isActive)
-            .length;
+        // Orders another rider has taken are not this rider's business.
+        final groups = <String, List<OrderModel>>{
+          _mine: [],
+          _available: [],
+          _upcoming: [],
+        };
+        for (final order in allOrders) {
+          if (order.riderId != null && order.riderId != riderId) continue;
+          final group =
+              order.orderStatus.index < OrderStatus.readyForPickup.index
+              ? _upcoming
+              : order.riderId == null
+              ? _available
+              : _mine;
+          groups[group]!.add(order);
+        }
+        final selected =
+            _selected ?? (groups[_mine]!.isEmpty ? _available : _mine);
+        final filtered = groups[selected]!;
 
         return RefreshIndicator(
           color: const Color(0xFF00B894),
@@ -65,9 +70,8 @@ class _RiderDashboardScreenState extends ConsumerState<RiderDashboardScreen> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       _RiderSummaryPanel(
-                        active: active,
-                        ready: ready,
-                        onRoute: onRoute,
+                        mine: groups[_mine]!.length,
+                        available: groups[_available]!.length,
                       ),
                       const SizedBox(height: 18),
                       Row(
@@ -89,9 +93,14 @@ class _RiderDashboardScreenState extends ConsumerState<RiderDashboardScreen> {
                       ),
                       const SizedBox(height: 10),
                       OrderStatusChipBar(
-                        selected: _filter,
-                        options: _filters,
-                        onSelected: (value) => setState(() => _filter = value),
+                        selected: selected,
+                        options: groups.keys.toList(),
+                        counts: {
+                          for (final group in groups.entries)
+                            group.key: group.value.length,
+                        },
+                        onSelected: (value) =>
+                            setState(() => _selected = value),
                       ),
                       const SizedBox(height: 12),
                       if (filtered.isEmpty)
@@ -143,41 +152,13 @@ class _RiderDashboardScreenState extends ConsumerState<RiderDashboardScreen> {
       error: (error, _) => Center(child: Text('Error: $error')),
     );
   }
-
-  List<OrderModel> _filterOrders(List<OrderModel> orders) {
-    return switch (_filter) {
-      'All' => orders,
-      'Active' => orders.where((order) => order.orderStatus.isActive).toList(),
-      'Ready for Pickup' =>
-        orders
-            .where((order) => order.orderStatus == OrderStatus.readyForPickup)
-            .toList(),
-      'Assigned' =>
-        orders
-            .where((order) => order.orderStatus == OrderStatus.assigned)
-            .toList(),
-      'On Route' => orders.where(_isOnRoute).toList(),
-      _ => orders,
-    };
-  }
-
-  bool _isOnRoute(OrderModel order) {
-    return order.orderStatus == OrderStatus.pickedUp ||
-        order.orderStatus == OrderStatus.onTheWay ||
-        order.orderStatus == OrderStatus.arrived;
-  }
 }
 
 class _RiderSummaryPanel extends StatelessWidget {
-  final int active;
-  final int ready;
-  final int onRoute;
+  final int mine;
+  final int available;
 
-  const _RiderSummaryPanel({
-    required this.active,
-    required this.ready,
-    required this.onRoute,
-  });
+  const _RiderSummaryPanel({required this.mine, required this.available});
 
   @override
   Widget build(BuildContext context) {
@@ -205,7 +186,7 @@ class _RiderSummaryPanel extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  onRoute > 0 ? 'Deliveries in Progress' : 'Ready for Work',
+                  mine > 0 ? 'Deliveries in Progress' : 'Ready for Work',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -216,7 +197,7 @@ class _RiderSummaryPanel extends StatelessWidget {
                 ),
                 const SizedBox(height: 3),
                 Text(
-                  '$active active · $ready ready · $onRoute on route',
+                  '$mine assigned to you · $available ready to take',
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -268,9 +249,7 @@ class _RiderCardFooterState extends ConsumerState<_RiderCardFooter> {
           backgroundColor: const Color(0xFF00B894),
           foregroundColor: Colors.white,
           minimumSize: const Size(0, 42),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(8),
-          ),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
           textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
         ),
         icon: _updating
@@ -332,9 +311,15 @@ class _RiderCardFooterState extends ConsumerState<_RiderCardFooter> {
       }
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Update failed: $error')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            error is OrderTakenException
+                ? error.toString()
+                : 'Update failed: $error',
+          ),
+        ),
+      );
     } finally {
       if (mounted) setState(() => _updating = false);
     }

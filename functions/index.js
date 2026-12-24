@@ -1,6 +1,11 @@
 const { onDocumentCreated, onDocumentUpdated } = require('firebase-functions/v2/firestore');
+const { onCall, onRequest, HttpsError } = require('firebase-functions/v2/https');
+const { onSchedule } = require('firebase-functions/v2/scheduler');
+const { defineSecret } = require('firebase-functions/params');
 const logger = require('firebase-functions/logger');
 const admin = require('firebase-admin');
+const { createMarzPayClient } = require('./marzpay');
+const { createPayments } = require('./payments');
 
 admin.initializeApp();
 
@@ -11,6 +16,60 @@ const region = 'us-central1';
 const adminRoles = ['admin', 'Admin', 'ADMIN'];
 const riderRoles = ['rider', 'Rider', 'RIDER'];
 const hostingUrl = 'https://ezerfresh-f87af.web.app';
+
+const marzpayApiKey = defineSecret('MARZPAY_API_KEY');
+const marzpayApiSecret = defineSecret('MARZPAY_API_SECRET');
+const marzpayOptions = { region, secrets: [marzpayApiKey, marzpayApiSecret] };
+
+const payments = createPayments({
+  db,
+  client: () =>
+    createMarzPayClient({
+      apiKey: marzpayApiKey.value().trim(),
+      apiSecret: marzpayApiSecret.value().trim(),
+      // Only set by the local emulator tests.
+      ...(process.env.FUNCTIONS_EMULATOR === 'true' && process.env.MARZPAY_BASE_URL
+        ? { baseUrl: process.env.MARZPAY_BASE_URL }
+        : {}),
+    }),
+  callbackUrl: `https://${region}-${process.env.GCLOUD_PROJECT}.cloudfunctions.net/marzpayWebhook`,
+  onReview: (paymentId) =>
+    sendToRoles(adminRoles, {
+      notification: {
+        title: 'Payment needs review',
+        body: `Payment ${shortOrderId(paymentId)} arrived with the wrong amount. Check it in MarzPay.`,
+      },
+      data: { type: 'payment_review', paymentId },
+    }),
+});
+
+exports.startPayment = onCall(marzpayOptions, (request) =>
+  payments.start(requireUid(request), request.data),
+);
+
+exports.checkPayment = onCall(marzpayOptions, (request) =>
+  payments.check(requireUid(request), request.data),
+);
+
+exports.marzpayWebhook = onRequest(marzpayOptions, async (request, response) => {
+  if (request.method !== 'POST') {
+    response.sendStatus(405);
+    return;
+  }
+  response.sendStatus(await payments.handleWebhook(request.body));
+});
+
+exports.reconcilePayments = onSchedule(
+  { ...marzpayOptions, schedule: 'every 5 minutes' },
+  () => payments.reconcile(),
+);
+
+function requireUid(request) {
+  if (!request.auth) {
+    throw new HttpsError('unauthenticated', 'Please sign in to pay.');
+  }
+  return request.auth.uid;
+}
 
 exports.notifyAdminsOnUserSignup = onDocumentCreated(
   { document: 'users/{userId}', region },
@@ -40,7 +99,8 @@ exports.notifyStaffOnOrderCreated = onDocumentCreated(
     const orderId = event.params.orderId;
     const total = formatMoney(order.totalAmount);
     const status = text(order.status, 'Pending');
-    const adminBody = `A new order has been placed${total ? ` for ${total}` : ''}.`;
+    const paid = order.paymentStatus === 'paid' ? ' and paid by Mobile Money' : '';
+    const adminBody = `A new order has been placed${total ? ` for ${total}` : ''}${paid}.`;
     const riderBody = `A new order is in the queue and is ${status.toLowerCase()}.`;
 
     const tasks = [

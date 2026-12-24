@@ -52,6 +52,10 @@ class OrderModel {
   final String? customerPhone;
   final String? customerEmail;
 
+  /// 'paid', or 'test' for MarzPay sandbox payments. Written by the server
+  /// only. Orders from before online payments have none.
+  final String? paymentStatus;
+
   OrderModel({
     required this.id,
     required this.userId,
@@ -68,7 +72,16 @@ class OrderModel {
     this.customerName,
     this.customerPhone,
     this.customerEmail,
+    this.paymentStatus,
   });
+
+  bool get isPaid => paymentStatus == 'paid';
+
+  String get paymentLabel => switch (paymentStatus) {
+    'paid' => 'Paid by Mobile Money',
+    'test' => 'TEST payment, no money received',
+    _ => 'Not paid, collect on delivery',
+  };
 
   OrderStatus get orderStatus => OrderStatus.fromString(status);
 
@@ -120,6 +133,7 @@ class OrderModel {
       customerName: data['customerName'],
       customerPhone: data['customerPhone'],
       customerEmail: data['customerEmail'],
+      paymentStatus: data['paymentStatus'],
     );
   }
 }

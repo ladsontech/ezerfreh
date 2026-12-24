@@ -1,6 +1,7 @@
 import 'package:ezer_fresh/src/core/providers/user_provider.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 
 class AdminUsersScreen extends ConsumerWidget {
   const AdminUsersScreen({super.key});
@@ -9,66 +10,63 @@ class AdminUsersScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final usersAsync = ref.watch(allUsersProvider);
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('User Analytics')),
-      body: usersAsync.when(
-        data: (users) {
-          final admins = users.where((u) => u.role == 'admin').length;
-          final riders = users.where((u) => u.role == 'rider').length;
-          final customers = users.where((u) => u.role == 'customer').length;
+    return usersAsync.when(
+      data: (users) {
+        final newThisWeek = users.where((u) => u.isNewThisWeek).length;
+        final riders = users.where((u) => u.role == 'rider').length;
+        final customers = users.where((u) => u.role == 'customer').length;
 
-          return ListView(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
-            children: [
-              Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 900),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _StatsGrid(
-                        children: [
-                          _Stat(
-                            label: 'Total',
-                            value: '${users.length}',
-                            icon: Icons.people_outline,
-                            color: const Color(0xFF0984E3),
-                          ),
-                          _Stat(
-                            label: 'Admins',
-                            value: '$admins',
-                            icon: Icons.admin_panel_settings_outlined,
-                            color: const Color(0xFF2E7D32),
-                          ),
-                          _Stat(
-                            label: 'Riders',
-                            value: '$riders',
-                            icon: Icons.delivery_dining_outlined,
-                            color: const Color(0xFF00B894),
-                          ),
-                          _Stat(
-                            label: 'Customers',
-                            value: '$customers',
-                            icon: Icons.person_outline,
-                            color: const Color(0xFFFDAA5E),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      if (users.isEmpty)
-                        const _Empty(message: 'No users found')
-                      else
-                        ...users.map((u) => _UserRow(user: u)),
-                    ],
-                  ),
+        return ListView(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
+          children: [
+            Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 900),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _StatsGrid(
+                      children: [
+                        _Stat(
+                          label: 'Total',
+                          value: '${users.length}',
+                          icon: Icons.people_outline,
+                          color: const Color(0xFF0984E3),
+                        ),
+                        _Stat(
+                          label: 'New this week',
+                          value: '$newThisWeek',
+                          icon: Icons.person_add_alt_outlined,
+                          color: const Color(0xFF2E7D32),
+                        ),
+                        _Stat(
+                          label: 'Riders',
+                          value: '$riders',
+                          icon: Icons.delivery_dining_outlined,
+                          color: const Color(0xFF00B894),
+                        ),
+                        _Stat(
+                          label: 'Customers',
+                          value: '$customers',
+                          icon: Icons.person_outline,
+                          color: const Color(0xFFFDAA5E),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    if (users.isEmpty)
+                      const _Empty(message: 'No users found')
+                    else
+                      ...users.map((u) => UserRow(user: u)),
+                  ],
                 ),
               ),
-            ],
-          );
-        },
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => Center(child: Text('Error: $e')),
-      ),
+            ),
+          ],
+        );
+      },
+      loading: () => const Center(child: CircularProgressIndicator()),
+      error: (e, _) => Center(child: Text('Error: $e')),
     );
   }
 }
@@ -146,9 +144,10 @@ class _Stat extends StatelessWidget {
   }
 }
 
-class _UserRow extends StatelessWidget {
+/// One account with its sign-up date. Also used on the dashboard.
+class UserRow extends StatelessWidget {
   final AppUser user;
-  const _UserRow({required this.user});
+  const UserRow({super.key, required this.user});
 
   @override
   Widget build(BuildContext context) {
@@ -185,8 +184,15 @@ class _UserRow extends StatelessWidget {
                   user.email,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 11, color: Colors.grey[500]),
+                  style: TextStyle(fontSize: 11, color: Colors.grey[600]),
                 ),
+                if (user.createdAt != null)
+                  Text(
+                    'Joined ${DateFormat.yMMMd().add_jm().format(user.createdAt!)}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 11, color: Colors.grey[500]),
+                  ),
               ],
             ),
           ),

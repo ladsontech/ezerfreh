@@ -158,7 +158,7 @@ class _OrderDetailCardState extends State<OrderDetailCard> {
                     )
                   : null,
               child: Text(
-                order.customerPhone!,
+                order.hasContactInfo ? order.customerPhone! : 'No phone number',
                 style: const TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w700,
@@ -235,6 +235,21 @@ class _OrderDetailCardState extends State<OrderDetailCard> {
               ),
             ),
           ],
+
+          const SizedBox(height: 12),
+          _InfoRow(
+            icon: order.isPaid ? Icons.verified_outlined : Icons.payments_outlined,
+            child: Text(
+              order.paymentLabel,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w800,
+                color: order.isPaid
+                    ? const Color(0xFF2E7D32)
+                    : const Color(0xFFE65100),
+              ),
+            ),
+          ),
 
           const SizedBox(height: 12),
           InkWell(

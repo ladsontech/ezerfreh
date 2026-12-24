@@ -11,41 +11,7 @@ firebase.initializeApp({
   measurementId: 'G-T69TWKT6KQ',
 });
 
-const messaging = firebase.messaging();
-
-messaging.onBackgroundMessage((payload) => {
-  const notification = payload.notification || {};
-  const title = notification.title || 'Ezer Fresh';
-  const options = {
-    body: notification.body || '',
-    icon: '/icons/Icon-192.png',
-    badge: '/icons/Icon-192.png',
-    data: payload.data || {},
-  };
-
-  self.registration.showNotification(title, options);
-});
-
-// Clicking a background notification should bring the app to the front
-// rather than doing nothing. If a tab is already open we focus it (so the
-// user doesn't end up with duplicate tabs of the app); otherwise we open
-// one. This mirrors the tap-to-open behaviour the Android build gets from
-// FirebaseMessaging.onMessageOpenedApp.
-self.addEventListener('notificationclick', (event) => {
-  event.notification.close();
-
-  event.waitUntil(
-    clients
-      .matchAll({ type: 'window', includeUncontrolled: true })
-      .then((windowClients) => {
-        for (const client of windowClients) {
-          if ('focus' in client) {
-            return client.focus();
-          }
-        }
-        if (clients.openWindow) {
-          return clients.openWindow('/');
-        }
-      }),
-  );
-});
+// Every push we send carries a `notification` and a link (functions/index.js),
+// so Firebase shows it and opens the app on click by itself. Showing it here
+// as well would display each notification twice.
+firebase.messaging();

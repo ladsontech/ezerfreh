@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:ui';
+
 import 'package:ezer_fresh/src/core/router/app_router.dart';
 import 'package:ezer_fresh/src/core/services/notification_service.dart';
 import 'package:flutter/material.dart';
@@ -22,14 +25,48 @@ void main() async {
     debugPrint('Firebase init error: $e');
   }
 
-  // Initialize Push Notifications (non-fatal if it fails)
-  try {
-    await NotificationService().initialize();
-  } catch (e) {
-    debugPrint('Notification init error: $e');
-  }
+  await loadFonts();
 
   runApp(const ProviderScope(child: MyApp()));
+
+  // Set up push notifications after the app is on screen. This can wait on a
+  // permission prompt and the network, which used to hold up the first frame.
+  unawaited(
+    NotificationService().initialize().catchError((Object e) {
+      debugPrint('Notification init error: $e');
+    }),
+  );
+}
+
+/// Loads the bundled fonts up front, so text doesn't change shape after it
+/// appears. Capped, because showing the app matters more than its font.
+Future<void> loadFonts() async {
+  try {
+    await GoogleFonts.pendingFonts([
+      for (final weight in [FontWeight.w400, FontWeight.w700, FontWeight.w900])
+        GoogleFonts.lato(fontWeight: weight),
+      for (final weight in [
+        FontWeight.w500,
+        FontWeight.w600,
+        FontWeight.w700,
+        FontWeight.w800,
+      ])
+        GoogleFonts.plusJakartaSans(fontWeight: weight),
+    ]).timeout(const Duration(seconds: 2));
+  } catch (e) {
+    debugPrint('Fonts not ready: $e');
+  }
+}
+
+/// Lets a mouse drag banners and category rows, as touch already can.
+class _AppScrollBehavior extends MaterialScrollBehavior {
+  const _AppScrollBehavior();
+
+  @override
+  Set<PointerDeviceKind> get dragDevices => {
+    ...super.dragDevices,
+    PointerDeviceKind.mouse,
+  };
 }
 
 class MyApp extends ConsumerWidget {
@@ -76,6 +113,7 @@ class MyApp extends ConsumerWidget {
       debugShowCheckedModeBanner: false,
       scaffoldMessengerKey: notificationMessengerKey,
       theme: lightTheme,
+      scrollBehavior: const _AppScrollBehavior(),
       routerConfig: appRouter,
     );
   }

@@ -7,15 +7,9 @@ class CartItem {
   final Product product;
   final int quantity;
 
-  CartItem({
-    required this.product,
-    this.quantity = 1,
-  });
+  CartItem({required this.product, this.quantity = 1});
 
-  CartItem copyWith({
-    Product? product,
-    int? quantity,
-  }) {
+  CartItem copyWith({Product? product, int? quantity}) {
     return CartItem(
       product: product ?? this.product,
       quantity: quantity ?? this.quantity,
@@ -23,10 +17,7 @@ class CartItem {
   }
 
   Map<String, dynamic> toMap() {
-    return {
-      'product': product.toMap(),
-      'quantity': quantity,
-    };
+    return {'product': product.toMap(), 'quantity': quantity};
   }
 
   factory CartItem.fromMap(Map<String, dynamic> map) {
@@ -64,7 +55,11 @@ class CartNotifier extends Notifier<List<CartItem>> {
   Future<void> _persistCart() async {
     try {
       final listMap = state.map((item) => item.toMap()).toList();
-      await _cacheService.save(_cartKey, listMap, ttlMinutes: 10080); // 7 days TTL
+      await _cacheService.save(
+        _cartKey,
+        listMap,
+        ttlMinutes: 10080,
+      ); // 7 days TTL
     } catch (e) {
       debugPrint('Error persisting cart: $e');
     }
@@ -77,7 +72,7 @@ class CartNotifier extends Notifier<List<CartItem>> {
           if (item.product.id == product.id)
             item.copyWith(quantity: item.quantity + 1)
           else
-            item
+            item,
       ];
     } else {
       state = [...state, CartItem(product: product)];
@@ -100,10 +95,34 @@ class CartNotifier extends Notifier<List<CartItem>> {
           if (i.product.id == productId)
             i.copyWith(quantity: i.quantity - 1)
           else
-            i
+            i,
       ];
       _persistCart();
     }
+  }
+
+  /// Takes out what was just bought, keeping anything added since.
+  void removePurchased(List<CartItem> purchased) {
+    final bought = {
+      for (final item in purchased) item.product.id: item.quantity,
+    };
+    state = [
+      for (final item in state)
+        if (item.quantity > (bought[item.product.id] ?? 0))
+          item.copyWith(
+            quantity: item.quantity - (bought[item.product.id] ?? 0),
+          ),
+    ];
+    _persistCart();
+  }
+
+  /// Replaces the saved copies of products, e.g. after prices changed.
+  void refreshProducts(List<Product> products) {
+    final byId = {for (final product in products) product.id: product};
+    state = [
+      for (final item in state) item.copyWith(product: byId[item.product.id]),
+    ];
+    _persistCart();
   }
 
   void clear() {
@@ -111,7 +130,8 @@ class CartNotifier extends Notifier<List<CartItem>> {
     _persistCart();
   }
 
-  double get total => state.fold(0, (sum, item) => sum + (item.product.price * item.quantity));
+  double get total =>
+      state.fold(0, (sum, item) => sum + (item.product.price * item.quantity));
 }
 
 final cartProvider = NotifierProvider<CartNotifier, List<CartItem>>(() {

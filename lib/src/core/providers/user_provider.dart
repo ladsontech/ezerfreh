@@ -14,9 +14,19 @@ final allUsersProvider = StreamProvider<List<AppUser>>((ref) {
         role: _stringField(data['role'], fallback: 'customer').toLowerCase(),
         createdAt: parseUserCreatedAt(data['createdAt']),
       );
-    }).toList();
+    }).toList()..sort(_newestFirst);
   });
 });
+
+/// Accounts without a sign-up date go last.
+int _newestFirst(AppUser a, AppUser b) {
+  final aDate = a.createdAt;
+  final bDate = b.createdAt;
+  if (aDate == null || bDate == null) {
+    return (aDate == null ? 1 : 0) - (bDate == null ? 1 : 0);
+  }
+  return bDate.compareTo(aDate);
+}
 
 String _stringField(Object? value, {required String fallback}) {
   final text = value?.toString().trim();
@@ -46,4 +56,8 @@ class AppUser {
     required this.role,
     this.createdAt,
   });
+
+  bool get isNewThisWeek =>
+      createdAt != null &&
+      DateTime.now().difference(createdAt!) < const Duration(days: 7);
 }

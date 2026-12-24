@@ -3,6 +3,7 @@ import 'package:ezer_fresh/src/core/providers/product_provider.dart';
 import 'package:ezer_fresh/src/core/providers/user_provider.dart';
 import 'package:ezer_fresh/src/domain/models/order_model.dart';
 import 'package:ezer_fresh/src/domain/models/order_status.dart';
+import 'package:ezer_fresh/src/presentation/features/admin/views/admin_users_screen.dart';
 import 'package:ezer_fresh/src/presentation/widgets/order/order_status_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -18,26 +19,31 @@ class AdminOverviewTab extends ConsumerWidget {
     final ordersAsync = ref.watch(adminOrdersProvider);
     final usersAsync = ref.watch(allUsersProvider);
 
-    final products = productsAsync.asData?.value ?? [];
     final orders = ordersAsync.asData?.value ?? [];
     final users = usersAsync.asData?.value ?? [];
 
-    final activeOrders = orders.where((o) => o.orderStatus.isActive).length;
     final pendingOrders = orders
         .where((o) => o.orderStatus == OrderStatus.pending)
         .length;
+    final activeOrders = orders.where((o) => o.orderStatus.isActive).length;
     final deliveryOrders = orders
         .where((o) => o.orderStatus.isDeliveryPhase)
         .length;
+    // Money actually received: paid online, or older unpaid orders once
+    // delivered. Cancelled orders and test payments don't count.
     final revenue = orders
-        .where((o) => o.orderStatus != OrderStatus.cancelled)
+        .where(
+          (o) =>
+              o.orderStatus != OrderStatus.cancelled &&
+              (o.isPaid ||
+                  (o.paymentStatus == null &&
+                      o.orderStatus == OrderStatus.completed)),
+        )
         .fold<double>(0, (sum, order) => sum + order.totalAmount);
     final customers = users.where((u) => u.role == 'customer').length;
-    final riders = users.where((u) => u.role == 'rider').length;
+    final newThisWeek = users.where((u) => u.isNewThisWeek).length;
 
     final loadingOrders = ordersAsync.isLoading && ordersAsync.asData == null;
-    final loadingProducts =
-        productsAsync.isLoading && productsAsync.asData == null;
     final loadingUsers = usersAsync.isLoading && usersAsync.asData == null;
     final hasErrors =
         productsAsync.hasError || ordersAsync.hasError || usersAsync.hasError;
@@ -59,61 +65,54 @@ class AdminOverviewTab extends ConsumerWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  _OverviewPanel(
-                    activeOrders: activeOrders,
-                    pendingOrders: pendingOrders,
-                    revenue: revenue,
-                    loading: loadingOrders,
-                    onAddProduct: () => context.push('/admin/upload'),
-                    onViewOrders: () => context.push('/admin/orders'),
-                  ),
                   if (hasErrors) ...[
-                    const SizedBox(height: 12),
                     _SyncWarning(
                       productsFailed: productsAsync.hasError,
                       ordersFailed: ordersAsync.hasError,
                       usersFailed: usersAsync.hasError,
                     ),
+                    const SizedBox(height: 12),
                   ],
-                  const SizedBox(height: 20),
-                  const _SectionTitle('Quick Stats'),
-                  const SizedBox(height: 10),
                   _ResponsiveGrid(
                     children: [
                       _StatTile(
                         data: _StatData(
-                          label: 'Products',
-                          value: _countValue(loadingProducts, products.length),
-                          detail: 'Inventory listed',
-                          icon: Icons.inventory_2_outlined,
-                          color: const Color(0xFF2E7D32),
+                          label: 'New orders',
+                          value: _countValue(loadingOrders, pendingOrders),
+                          detail: 'Waiting to be processed',
+                          icon: Icons.notifications_active_outlined,
+                          color: const Color(0xFFE67E22),
+                          onTap: () => context.go('/admin/orders'),
                         ),
                       ),
                       _StatTile(
                         data: _StatData(
-                          label: 'Active Orders',
+                          label: 'Active orders',
                           value: _countValue(loadingOrders, activeOrders),
-                          detail: '$deliveryOrders in delivery',
+                          detail: '$deliveryOrders with riders',
                           icon: Icons.local_shipping_outlined,
                           color: const Color(0xFF0984E3),
-                        ),
-                      ),
-                      _StatTile(
-                        data: _StatData(
-                          label: 'Customers',
-                          value: _countValue(loadingUsers, customers),
-                          detail: '$riders rider accounts',
-                          icon: Icons.people_outline,
-                          color: const Color(0xFF6C5CE7),
+                          onTap: () => context.go('/admin/orders'),
                         ),
                       ),
                       _StatTile(
                         data: _StatData(
                           label: 'Revenue',
                           value: _moneyValue(loadingOrders, revenue),
-                          detail: 'Non-cancelled orders',
+                          detail: 'Money received',
                           icon: Icons.payments_outlined,
-                          color: const Color(0xFFFDAA5E),
+                          color: const Color(0xFF2E7D32),
+                          onTap: () => context.go('/admin/orders'),
+                        ),
+                      ),
+                      _StatTile(
+                        data: _StatData(
+                          label: 'Customers',
+                          value: _countValue(loadingUsers, customers),
+                          detail: '$newThisWeek new this week',
+                          icon: Icons.people_outline,
+                          color: const Color(0xFF6C5CE7),
+                          onTap: () => context.go('/admin/users'),
                         ),
                       ),
                     ],
@@ -121,127 +120,46 @@ class AdminOverviewTab extends ConsumerWidget {
                   const SizedBox(height: 22),
                   LayoutBuilder(
                     builder: (context, constraints) {
-                      final isDesktop = constraints.maxWidth >= 900;
-                      if (!isDesktop) {
+                      final recentOrders = _RecentPanel(
+                        title: 'Recent orders',
+                        emptyMessage: 'No orders yet.',
+                        loading: loadingOrders,
+                        onViewAll: () => context.go('/admin/orders'),
+                        rows: [
+                          for (final order in orders.take(6))
+                            _RecentOrderRow(order: order),
+                        ],
+                      );
+                      final recentUsers = _RecentPanel(
+                        title: 'Recent sign-ups',
+                        emptyMessage: 'No sign-ups yet.',
+                        loading: loadingUsers,
+                        onViewAll: () => context.go('/admin/users'),
+                        rows: [
+                          for (final user in users.take(6))
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(14, 12, 14, 4),
+                              child: UserRow(user: user),
+                            ),
+                        ],
+                      );
+
+                      if (constraints.maxWidth < 900) {
                         return Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            const _SectionTitle('Workspaces'),
-                            const SizedBox(height: 10),
-                            _ResponsiveGrid(
-                              children: [
-                                _ActionTile(
-                                  data: _ActionData(
-                                    label: 'Inventory',
-                                    detail: 'Search and edit products',
-                                    icon: Icons.inventory_2_outlined,
-                                    color: const Color(0xFF2E7D32),
-                                    onTap: () => context.go('/admin/products'),
-                                  ),
-                                ),
-                                _ActionTile(
-                                  data: _ActionData(
-                                    label: 'Add Product',
-                                    detail: 'Create a fresh listing',
-                                    icon: Icons.add_photo_alternate_outlined,
-                                    color: const Color(0xFFFDAA5E),
-                                    onTap: () => context.push('/admin/upload'),
-                                  ),
-                                ),
-                                _ActionTile(
-                                  data: _ActionData(
-                                    label: 'Orders',
-                                    detail: 'Update fulfillment status',
-                                    icon: Icons.receipt_long_outlined,
-                                    color: const Color(0xFF0984E3),
-                                    onTap: () => context.push('/admin/orders'),
-                                  ),
-                                ),
-                                _ActionTile(
-                                  data: _ActionData(
-                                    label: 'Users',
-                                    detail: 'Review account roles',
-                                    icon: Icons.people_outline,
-                                    color: const Color(0xFF6C5CE7),
-                                    onTap: () => context.push('/admin/users'),
-                                  ),
-                                ),
-                              ],
-                            ),
+                            recentOrders,
                             const SizedBox(height: 22),
-                            _RecentOrdersPanel(
-                              orders: orders.take(5).toList(),
-                              loading: loadingOrders,
-                              onViewAll: () => context.push('/admin/orders'),
-                            ),
+                            recentUsers,
                           ],
                         );
                       }
-
-                      // Side-by-side desktop layout
                       return Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          // Left side: Workspaces & Actions
-                          Expanded(
-                            flex: 5,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                const _SectionTitle('Workspaces & Tools'),
-                                const SizedBox(height: 10),
-                                _ActionTile(
-                                  data: _ActionData(
-                                    label: 'Product Catalog',
-                                    detail: 'Search, edit and manage stock levels',
-                                    icon: Icons.inventory_2_outlined,
-                                    color: const Color(0xFF2E7D32),
-                                    onTap: () => context.go('/admin/products'),
-                                  ),
-                                ),
-                                const SizedBox(height: 10),
-                                _ActionTile(
-                                  data: _ActionData(
-                                    label: 'New Product Upload',
-                                    detail: 'Add fresh vegetables, fruits & herbs',
-                                    icon: Icons.add_photo_alternate_outlined,
-                                    color: const Color(0xFFFDAA5E),
-                                    onTap: () => context.push('/admin/upload'),
-                                  ),
-                                ),
-                                const SizedBox(height: 10),
-                                _ActionTile(
-                                  data: _ActionData(
-                                    label: 'Order Dispatch',
-                                    detail: 'Manage fulfillment & rider delivery',
-                                    icon: Icons.receipt_long_outlined,
-                                    color: const Color(0xFF0984E3),
-                                    onTap: () => context.push('/admin/orders'),
-                                  ),
-                                ),
-                                const SizedBox(height: 10),
-                                _ActionTile(
-                                  data: _ActionData(
-                                    label: 'Accounts & Roles',
-                                    detail: 'Review customers, riders & admins',
-                                    icon: Icons.people_outline,
-                                    color: const Color(0xFF6C5CE7),
-                                    onTap: () => context.push('/admin/users'),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
+                          Expanded(flex: 6, child: recentOrders),
                           const SizedBox(width: 20),
-                          // Right side: Recent Orders
-                          Expanded(
-                            flex: 6,
-                            child: _RecentOrdersPanel(
-                              orders: orders.take(6).toList(),
-                              loading: loadingOrders,
-                              onViewAll: () => context.push('/admin/orders'),
-                            ),
-                          ),
+                          Expanded(flex: 5, child: recentUsers),
                         ],
                       );
                     },
@@ -260,139 +178,6 @@ class AdminOverviewTab extends ConsumerWidget {
   String _moneyValue(bool loading, double value) {
     if (loading) return '...';
     return 'UGX ${NumberFormat.compact().format(value)}';
-  }
-}
-
-class _OverviewPanel extends StatelessWidget {
-  final int activeOrders;
-  final int pendingOrders;
-  final double revenue;
-  final bool loading;
-  final VoidCallback onAddProduct;
-  final VoidCallback onViewOrders;
-
-  const _OverviewPanel({
-    required this.activeOrders,
-    required this.pendingOrders,
-    required this.revenue,
-    required this.loading,
-    required this.onAddProduct,
-    required this.onViewOrders,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final revenueText = loading
-        ? '...'
-        : 'UGX ${NumberFormat.compact().format(revenue)}';
-
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: _panelDecoration(),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final compact = constraints.maxWidth < 640;
-          final summary = Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 36,
-                    height: 36,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF2E7D32).withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: const Icon(
-                      Icons.admin_panel_settings_outlined,
-                      color: Color(0xFF2E7D32),
-                      size: 20,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Flexible(
-                    child: Text(
-                      'Store Overview',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: Colors.grey.shade900,
-                        fontSize: 18,
-                        fontWeight: FontWeight.w900,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Text(
-                '$activeOrders active, $pendingOrders pending, $revenueText revenue',
-                maxLines: compact ? 3 : 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: Colors.grey.shade600,
-                  fontSize: 13,
-                  height: 1.35,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
-          );
-
-          final actions = Wrap(
-            spacing: 10,
-            runSpacing: 10,
-            children: [
-              FilledButton.icon(
-                onPressed: onAddProduct,
-                icon: const Icon(Icons.add, size: 18),
-                label: const Text('Add Product'),
-                style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFF2E7D32),
-                  foregroundColor: Colors.white,
-                  minimumSize: const Size(0, 40),
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                ),
-              ),
-              OutlinedButton.icon(
-                onPressed: onViewOrders,
-                icon: const Icon(Icons.receipt_long_outlined, size: 18),
-                label: const Text('Orders'),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: const Color(0xFF2E7D32),
-                  side: const BorderSide(color: Color(0xFF2E7D32)),
-                  minimumSize: const Size(0, 40),
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                ),
-              ),
-            ],
-          );
-
-          if (compact) {
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [summary, const SizedBox(height: 14), actions],
-            );
-          }
-
-          return Row(
-            children: [
-              Expanded(child: summary),
-              const SizedBox(width: 16),
-              actions,
-            ],
-          );
-        },
-      ),
-    );
   }
 }
 
@@ -475,11 +260,7 @@ class _ResponsiveGrid extends StatelessWidget {
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final columns = constraints.maxWidth >= 920
-            ? 4
-            : constraints.maxWidth >= 560
-            ? 2
-            : 1;
+        final columns = constraints.maxWidth >= 920 ? 4 : 2;
         const spacing = 12.0;
         final width =
             (constraints.maxWidth - (columns - 1) * spacing) / columns;
@@ -503,144 +284,80 @@ class _StatTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      constraints: const BoxConstraints(minHeight: 112),
-      padding: const EdgeInsets.all(14),
-      decoration: _panelDecoration(),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 34,
-                height: 34,
-                decoration: BoxDecoration(
-                  color: data.color.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Icon(data.icon, size: 19, color: data.color),
-              ),
-              const Spacer(),
-            ],
-          ),
-          const SizedBox(height: 14),
-          Text(
-            data.value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: Colors.grey.shade900,
-              fontSize: 22,
-              fontWeight: FontWeight.w900,
-            ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            data.label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: Colors.grey.shade700,
-              fontSize: 12,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            data.detail,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(color: Colors.grey.shade500, fontSize: 11),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ActionTile extends StatelessWidget {
-  final _ActionData data;
-
-  const _ActionTile({required this.data});
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: Colors.white,
+    return InkWell(
+      onTap: data.onTap,
       borderRadius: BorderRadius.circular(8),
-      child: InkWell(
-        onTap: data.onTap,
-        borderRadius: BorderRadius.circular(8),
-        child: Container(
-          constraints: const BoxConstraints(minHeight: 86),
-          padding: const EdgeInsets.all(14),
-          decoration: _panelDecoration(),
-          child: Row(
-            children: [
-              Container(
-                width: 38,
-                height: 38,
-                decoration: BoxDecoration(
-                  color: data.color.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(8),
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 112),
+        padding: const EdgeInsets.all(14),
+        decoration: _panelDecoration(),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: data.color.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Icon(data.icon, size: 19, color: data.color),
                 ),
-                child: Icon(data.icon, color: data.color, size: 20),
+                const Spacer(),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Text(
+              data.value,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: Colors.grey.shade900,
+                fontSize: 22,
+                fontWeight: FontWeight.w900,
               ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      data.label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: Colors.grey.shade800,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w900,
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      data.detail,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: Colors.grey.shade500,
-                        fontSize: 11,
-                        height: 1.25,
-                      ),
-                    ),
-                  ],
-                ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              data.label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: Colors.grey.shade700,
+                fontSize: 12,
+                fontWeight: FontWeight.w800,
               ),
-              const SizedBox(width: 8),
-              Icon(
-                Icons.arrow_forward_ios_rounded,
-                color: Colors.grey.shade400,
-                size: 14,
-              ),
-            ],
-          ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              data.detail,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: Colors.grey.shade500, fontSize: 11),
+            ),
+          ],
         ),
       ),
     );
   }
 }
 
-class _RecentOrdersPanel extends StatelessWidget {
-  final List<OrderModel> orders;
+class _RecentPanel extends StatelessWidget {
+  final String title;
+  final String emptyMessage;
   final bool loading;
   final VoidCallback onViewAll;
+  final List<Widget> rows;
 
-  const _RecentOrdersPanel({
-    required this.orders,
+  const _RecentPanel({
+    required this.title,
+    required this.emptyMessage,
     required this.loading,
     required this.onViewAll,
+    required this.rows,
   });
 
   @override
@@ -650,18 +367,13 @@ class _RecentOrdersPanel extends StatelessWidget {
       children: [
         Row(
           children: [
-            const Expanded(child: _SectionTitle('Recent Orders')),
-            TextButton.icon(
+            Expanded(child: _SectionTitle(title)),
+            TextButton(
               onPressed: onViewAll,
-              icon: const Icon(Icons.arrow_forward_rounded, size: 16),
-              label: const Text('View All'),
               style: TextButton.styleFrom(
                 foregroundColor: const Color(0xFF2E7D32),
-                textStyle: const TextStyle(
-                  fontWeight: FontWeight.w800,
-                  fontSize: 12,
-                ),
               ),
+              child: const Text('View all'),
             ),
           ],
         ),
@@ -669,37 +381,31 @@ class _RecentOrdersPanel extends StatelessWidget {
         Container(
           decoration: _panelDecoration(),
           clipBehavior: Clip.antiAlias,
-          child: loading
-              ? const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 26),
+          child: loading || rows.isEmpty
+              ? Padding(
+                  padding: const EdgeInsets.all(26),
                   child: Center(
-                    child: SizedBox(
-                      width: 22,
-                      height: 22,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    ),
-                  ),
-                )
-              : orders.isEmpty
-              ? const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 18, vertical: 24),
-                  child: Center(
-                    child: Text(
-                      'No orders placed yet.',
-                      style: TextStyle(color: Colors.grey, fontSize: 13),
-                    ),
+                    child: loading
+                        ? const SizedBox(
+                            width: 22,
+                            height: 22,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : Text(
+                            emptyMessage,
+                            style: const TextStyle(
+                              color: Colors.grey,
+                              fontSize: 13,
+                            ),
+                          ),
                   ),
                 )
               : Column(
                   children: [
-                    for (var i = 0; i < orders.length; i++) ...[
-                      _RecentOrderRow(order: orders[i]),
-                      if (i != orders.length - 1)
-                        Divider(
-                          height: 1,
-                          thickness: 1,
-                          color: Colors.grey.shade100,
-                        ),
+                    for (final (index, row) in rows.indexed) ...[
+                      if (index > 0)
+                        Divider(height: 1, color: Colors.grey.shade100),
+                      row,
                     ],
                   ],
                 ),
@@ -722,7 +428,7 @@ class _RecentOrderRow extends StatelessWidget {
       padding: const EdgeInsets.all(14),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final compact = constraints.maxWidth < 520;
+          final compact = constraints.maxWidth < 400;
           final titleBlock = Row(
             children: [
               Container(
@@ -751,7 +457,7 @@ class _RecentOrderRow extends StatelessWidget {
                     ),
                     const SizedBox(height: 3),
                     Text(
-                      '${order.shortId} Â· ${order.totalItems} items Â· ${DateFormat.MMMd().add_jm().format(order.createdAt)}',
+                      '${order.shortId} · ${order.totalItems} items · ${DateFormat.MMMd().add_jm().format(order.createdAt)}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -833,25 +539,11 @@ class _StatData {
   final String detail;
   final IconData icon;
   final Color color;
+  final VoidCallback onTap;
 
   const _StatData({
     required this.label,
     required this.value,
-    required this.detail,
-    required this.icon,
-    required this.color,
-  });
-}
-
-class _ActionData {
-  final String label;
-  final String detail;
-  final IconData icon;
-  final Color color;
-  final VoidCallback onTap;
-
-  const _ActionData({
-    required this.label,
     required this.detail,
     required this.icon,
     required this.color,

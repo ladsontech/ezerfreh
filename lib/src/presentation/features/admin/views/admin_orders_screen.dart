@@ -14,8 +14,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 /// delivery timeline). The footer adds admin-only controls: full status
 /// override and rider assignment.
 class AdminOrdersScreen extends ConsumerStatefulWidget {
-  final bool isTab;
-  const AdminOrdersScreen({super.key, this.isTab = false});
+  const AdminOrdersScreen({super.key});
 
   @override
   ConsumerState<AdminOrdersScreen> createState() => _AdminOrdersScreenState();
@@ -42,22 +41,15 @@ class _AdminOrdersScreenState extends ConsumerState<AdminOrdersScreen> {
         .where((user) => user.role == 'rider')
         .toList();
 
-    final content = ordersAsync.when(
+    return ordersAsync.when(
       data: (orders) => _buildOrders(orders, riders),
       loading: () => const Center(child: CircularProgressIndicator()),
       error: (error, _) => Center(child: Text('Error: $error')),
     );
-
-    if (widget.isTab) return content;
-
-    return Scaffold(
-      appBar: AppBar(title: const Text('Manage Orders')),
-      body: content,
-    );
   }
 
   Widget _buildOrders(List<OrderModel> orders, List<AppUser> riders) {
-    final filtered = _filterOrders(orders);
+    final filtered = _filterOrders(orders, _filter);
     final riderNames = {for (final rider in riders) rider.id: rider.name};
 
     return RefreshIndicator(
@@ -71,34 +63,13 @@ class _AdminOrdersScreenState extends ConsumerState<AdminOrdersScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          'All Orders',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: Colors.grey.shade800,
-                            fontSize: 16,
-                            fontWeight: FontWeight.w900,
-                          ),
-                        ),
-                      ),
-                      Text(
-                        '${orders.length} total',
-                        style: TextStyle(
-                          color: Colors.grey.shade600,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
                   OrderStatusChipBar(
                     selected: _filter,
                     options: _filters,
+                    counts: {
+                      for (final filter in _filters)
+                        filter: _filterOrders(orders, filter).length,
+                    },
                     onSelected: (value) => setState(() => _filter = value),
                   ),
                   const SizedBox(height: 12),
@@ -152,8 +123,8 @@ class _AdminOrdersScreenState extends ConsumerState<AdminOrdersScreen> {
     );
   }
 
-  List<OrderModel> _filterOrders(List<OrderModel> orders) {
-    return switch (_filter) {
+  List<OrderModel> _filterOrders(List<OrderModel> orders, String filter) {
+    return switch (filter) {
       'All' => orders,
       'Pending' =>
         orders.where((o) => o.orderStatus == OrderStatus.pending).toList(),
@@ -227,7 +198,10 @@ class _AdminCardFooterState extends ConsumerState<_AdminCardFooter> {
                       Icon(item.icon, size: 16, color: item.color),
                       const SizedBox(width: 8),
                       Flexible(
-                        child: Text(item.label, overflow: TextOverflow.ellipsis),
+                        child: Text(
+                          item.label,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                     ],
                   ),
@@ -248,10 +222,7 @@ class _AdminCardFooterState extends ConsumerState<_AdminCardFooter> {
             decoration: InputDecoration(
               labelText: 'Assign rider',
               isDense: true,
-              prefixIcon: const Icon(
-                Icons.delivery_dining_outlined,
-                size: 18,
-              ),
+              prefixIcon: const Icon(Icons.delivery_dining_outlined, size: 18),
               border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(8),
               ),
@@ -288,7 +259,9 @@ class _AdminCardFooterState extends ConsumerState<_AdminCardFooter> {
     if (status == widget.order.orderStatus) return;
     setState(() => _updating = true);
     try {
-      await ref.read(orderServiceProvider).updateStatus(widget.order.id, status);
+      await ref
+          .read(orderServiceProvider)
+          .updateStatus(widget.order.id, status);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Order status updated to ${status.label}.')),

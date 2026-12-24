@@ -1,6 +1,7 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:ezer_fresh/src/core/providers/order_provider.dart';
 import 'package:ezer_fresh/src/core/providers/product_provider.dart';
+import 'package:ezer_fresh/src/core/providers/providers.dart';
 import 'package:ezer_fresh/src/domain/models/order_model.dart';
 import 'package:ezer_fresh/src/domain/models/order_status.dart';
 import 'package:ezer_fresh/src/presentation/widgets/order/order_status_widgets.dart';
@@ -13,7 +14,8 @@ class RiderHistoryScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final historyAsync = ref.watch(riderHistoryProvider);
+    final riderId = ref.watch(authStateProvider).value?.uid ?? '';
+    final historyAsync = ref.watch(riderHistoryProvider(riderId));
     final productsAsync = ref.watch(allProductsProvider);
 
     return historyAsync.when(
@@ -34,7 +36,7 @@ class RiderHistoryScreen extends ConsumerWidget {
         return RefreshIndicator(
           color: const Color(0xFF00B894),
           onRefresh: () async {
-            ref.invalidate(riderHistoryProvider);
+            ref.invalidate(riderHistoryProvider(riderId));
             await refreshProductsCatalog(ref);
           },
           child: ListView(

@@ -157,7 +157,7 @@ class OrderDeliveryTimeline extends StatelessWidget {
           const SizedBox(width: 6),
           Expanded(
             child: Text(
-              'Kitchen: ${status.label}',
+              'Shop: ${status.label}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: GoogleFonts.lato(
@@ -267,11 +267,15 @@ class OrderStatusChipBar extends StatelessWidget {
   final List<String> options;
   final ValueChanged<String> onSelected;
 
+  /// Optional number shown next to each option.
+  final Map<String, int> counts;
+
   const OrderStatusChipBar({
     super.key,
     required this.selected,
     required this.options,
     required this.onSelected,
+    this.counts = const {},
   });
 
   @override
@@ -281,14 +285,15 @@ class OrderStatusChipBar extends StatelessWidget {
       child: Row(
         children: options.map((option) {
           final isSelected = selected == option;
-          final status = option == 'All'
-              ? null
-              : OrderStatus.fromString(option);
+          final status = OrderStatus.values
+              .where((status) => status.label == option)
+              .firstOrNull;
+          final count = counts[option];
 
           return Padding(
             padding: const EdgeInsets.only(right: 8),
             child: FilterChip(
-              label: Text(option),
+              label: Text(count == null ? option : '$option ($count)'),
               selected: isSelected,
               showCheckmark: false,
               avatar: status != null

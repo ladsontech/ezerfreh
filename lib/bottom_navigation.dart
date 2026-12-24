@@ -28,7 +28,7 @@ class _BottomNavigationState extends State<BottomNavigation> {
         return [
           const AdminOverviewTab(),
           const AdminProductsListScreen(isTab: true),
-          const AdminOrdersScreen(isTab: true),
+          const AdminOrdersScreen(),
           const AdminUsersScreen(),
           const ProfileScreen(),
         ];
