@@ -1,15 +1,17 @@
-import 'dart:typed_data';
-import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
-import 'package:image_picker/image_picker.dart';
-import 'package:firebase_storage/firebase_storage.dart';
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:ezer_fresh/src/core/providers/product_provider.dart';
 import 'package:ezer_fresh/src/domain/models/product_model.dart';
+import 'package:ezer_fresh/src/presentation/features/admin/widgets/admin_ui.dart';
+import 'package:ezer_fresh/src/presentation/widgets/product_image.dart';
+import 'package:firebase_storage/firebase_storage.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:image_picker/image_picker.dart';
 
+/// Adds a product, or edits one when [productToEdit] or [productId] is given.
 class UploadProductScreen extends ConsumerStatefulWidget {
   final Product? productToEdit;
   final String? productId;
@@ -22,32 +24,36 @@ class UploadProductScreen extends ConsumerStatefulWidget {
 }
 
 class _UploadProductScreenState extends ConsumerState<UploadProductScreen> {
+  static const _categories = {
+    '1': 'Vegetables',
+    '2': 'Fruits',
+    '3': 'Herbs',
+    '4': 'Spices',
+  };
+  static const _commonUnits = ['kg', 'piece', 'bundle', 'packet'];
+
+  final _formKey = GlobalKey<FormState>();
   final _nameController = TextEditingController();
   final _descriptionController = TextEditingController();
   final _priceController = TextEditingController();
-  final _unitController = TextEditingController();
-  final _imageUrlController = TextEditingController();
-  String? _selectedCategoryId;
+  final _unitController = TextEditingController(text: 'kg');
 
-  XFile? _imageFile; // Works on both Web and Mobile
-  Uint8List? _previewBytes; // For immediate preview
+  String? _categoryId;
+  XFile? _newPhoto;
+  Uint8List? _newPhotoBytes;
+  String _currentPhotoUrl = '';
+  String? _editingId;
 
-  final _picker = ImagePicker();
-  bool _isLoading = false;
-  bool _syncingForm = false;
-  String? _existingImageUrl;
-  String? _editingProductId;
+  bool _saving = false;
+  bool _photoMissing = false;
+  bool _categoryMissing = false;
+
+  bool get _isEditing => _editingId != null || widget.productId != null;
 
   @override
   void initState() {
     super.initState();
-    _imageUrlController.addListener(() {
-      if (_syncingForm) return;
-      setState(() {});
-    });
-    if (widget.productToEdit != null) {
-      _populateForm(widget.productToEdit!);
-    }
+    if (widget.productToEdit case final product?) _fillForm(product);
   }
 
   @override
@@ -56,470 +62,347 @@ class _UploadProductScreenState extends ConsumerState<UploadProductScreen> {
     _descriptionController.dispose();
     _priceController.dispose();
     _unitController.dispose();
-    _imageUrlController.dispose();
     super.dispose();
   }
 
-  final List<Map<String, String>> _categories = [
-    {'id': '1', 'name': 'Vegetables'},
-    {'id': '2', 'name': 'Fruits'},
-    {'id': '3', 'name': 'Herbs'},
-    {'id': '4', 'name': 'Spices'},
-  ];
-
-  bool get _isEditing => _editingProductId != null || widget.productId != null;
-
-  void _populateForm(Product product) {
-    if (_editingProductId == product.id) return;
-
-    _syncingForm = true;
-    _editingProductId = product.id;
+  void _fillForm(Product product) {
+    if (_editingId == product.id) return;
+    _editingId = product.id;
     _nameController.text = product.name;
     _descriptionController.text = product.description;
     _priceController.text = product.price.toStringAsFixed(0);
-    _unitController.text = product.unit;
-    _selectedCategoryId = product.categoryId;
-    _existingImageUrl = product.imageUrl;
-    _imageUrlController.text = product.imageUrl;
-    _syncingForm = false;
+    // Stored as "/ kg"; people only need to see "kg".
+    _unitController.text = product.unit.replaceFirst(RegExp(r'^\s*/\s*'), '');
+    _categoryId = product.categoryId;
+    _currentPhotoUrl = product.imageUrl.trim();
   }
 
-  Future<void> _pickImage() async {
-    final pickedFile = await _picker.pickImage(
+  Future<void> _pickPhoto() async {
+    final photo = await ImagePicker().pickImage(
       source: ImageSource.gallery,
       // Phone photos are several MB. This is plenty for the product page.
       maxWidth: 1000,
       maxHeight: 1000,
       imageQuality: 80,
     );
-    if (pickedFile != null) {
-      final bytes = await pickedFile.readAsBytes();
-      setState(() {
-        _imageFile = pickedFile;
-        _previewBytes = bytes;
-      });
-    }
+    if (photo == null) return;
+    final bytes = await photo.readAsBytes();
+    if (!mounted) return;
+    setState(() {
+      _newPhoto = photo;
+      _newPhotoBytes = bytes;
+      _photoMissing = false;
+    });
   }
 
-  Future<void> _uploadProduct() async {
-    final manualUrl = _imageUrlController.text.trim();
-    if (_imageFile == null && _existingImageUrl == null && manualUrl.isEmpty) {
-      _showError('Please select an image or enter an image URL.');
-      return;
-    }
-
-    if (_nameController.text.isEmpty ||
-        _descriptionController.text.isEmpty ||
-        _priceController.text.isEmpty ||
-        _unitController.text.isEmpty ||
-        _selectedCategoryId == null) {
-      _showError('Please fill all fields.');
-      return;
-    }
-
-    final price = double.tryParse(
-      _priceController.text.trim().replaceAll(',', ''),
+  Future<String> _uploadPhoto(XFile photo, Uint8List bytes) async {
+    final name = photo.name;
+    final extension = name.contains('.')
+        ? name.split('.').last.toLowerCase()
+        : 'jpg';
+    final contentType = switch (extension) {
+      'png' => 'image/png',
+      'gif' => 'image/gif',
+      'webp' => 'image/webp',
+      'bmp' => 'image/bmp',
+      _ => 'image/jpeg',
+    };
+    final file = FirebaseStorage.instance
+        .ref()
+        .child('product_images')
+        .child('${DateTime.now().millisecondsSinceEpoch}.$extension');
+    await file.putData(
+      bytes,
+      SettableMetadata(
+        contentType: contentType,
+        cacheControl: 'public, max-age=31536000',
+      ),
     );
-    if (price == null || price <= 0) {
-      _showError('Please enter a valid price.');
+    return file.getDownloadURL();
+  }
+
+  Future<void> _save() async {
+    final fieldsOk = _formKey.currentState!.validate();
+    setState(() {
+      _photoMissing = _newPhoto == null && _currentPhotoUrl.isEmpty;
+      _categoryMissing = _categoryId == null;
+    });
+    if (!fieldsOk || _photoMissing || _categoryMissing) {
+      showAdminMessage(context, 'Please fill in the parts marked in red.');
       return;
     }
 
-    setState(() => _isLoading = true);
-
+    setState(() => _saving = true);
     try {
-      String imageUrl = manualUrl.isNotEmpty
-          ? manualUrl
-          : (_existingImageUrl ?? '');
-
-      if (_imageFile != null) {
-        final bytes = await _imageFile!.readAsBytes();
-        final fileName = _imageFile!.name;
-        final extension = fileName.contains('.')
-            ? fileName.split('.').last.toLowerCase()
-            : 'jpg';
-        final contentType = switch (extension) {
-          'png' => 'image/png',
-          'gif' => 'image/gif',
-          'webp' => 'image/webp',
-          'bmp' => 'image/bmp',
-          _ => 'image/jpeg',
-        };
-
-        final storageRef = FirebaseStorage.instance
-            .ref()
-            .child('product_images')
-            .child('${DateTime.now().millisecondsSinceEpoch}.$extension');
-
-        final metadata = SettableMetadata(
-          contentType: contentType,
-          cacheControl: 'public, max-age=31536000',
-        );
-
-        await storageRef.putData(bytes, metadata);
-        imageUrl = await storageRef.getDownloadURL();
-      }
-
-      final selectedCategory = _categories.firstWhere(
-        (category) => category['id'] == _selectedCategoryId,
-        orElse: () => {'id': _selectedCategoryId ?? '1', 'name': 'Produce'},
-      );
+      final photo = _newPhoto;
+      final imageUrl = photo == null
+          ? _currentPhotoUrl
+          : await _uploadPhoto(photo, _newPhotoBytes!);
+      final name = _nameController.text.trim();
+      final description = _descriptionController.text.trim();
       final data = {
-        'name': _nameController.text.trim(),
-        'description': _descriptionController.text.trim(),
-        'price': price,
-        'unit': _unitController.text.trim(),
+        'name': name,
+        'description': description.isEmpty
+            ? 'Fresh $name from Ezer Fresh.'
+            : description,
+        'price': int.parse(_priceController.text),
+        'unit': '/ ${_unitController.text.trim()}',
         'imageUrl': imageUrl,
-        'categoryId': _selectedCategoryId,
-        'categoryName': selectedCategory['name'],
+        'categoryId': _categoryId,
+        'categoryName': _categories[_categoryId] ?? 'Produce',
         'updatedAt': FieldValue.serverTimestamp(),
       };
 
-      if (_editingProductId != null) {
-        await FirebaseFirestore.instance
-            .collection('products')
-            .doc(_editingProductId)
-            .update(data);
+      final products = FirebaseFirestore.instance.collection('products');
+      if (_editingId case final id?) {
+        await products.doc(id).update(data);
       } else {
-        data['createdAt'] = FieldValue.serverTimestamp();
-        await FirebaseFirestore.instance.collection('products').add(data);
+        await products.add({
+          ...data,
+          'createdAt': FieldValue.serverTimestamp(),
+        });
       }
-
       await ref.read(productRepositoryProvider).clearCache();
       ref.invalidate(allProductsProvider);
-      ref.invalidate(adminProductsProvider);
 
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(_isEditing ? 'Product updated' : 'Product published'),
-          ),
-        );
-        if (Navigator.of(context).canPop()) {
-          Navigator.pop(context);
-        } else {
-          context.go('/admin/products');
-        }
-      }
-    } catch (e) {
-      if (mounted) _showError('Upload failed: $e');
-    } finally {
-      if (mounted) setState(() => _isLoading = false);
+      if (!mounted) return;
+      showAdminMessage(
+        context,
+        _isEditing ? '$name was saved.' : '$name is now in the shop.',
+      );
+      _close();
+    } catch (error) {
+      debugPrint('Saving product failed: $error');
+      if (!mounted) return;
+      setState(() => _saving = false);
+      showAdminMessage(
+        context,
+        'That did not save. Check your internet and try again. Nothing you typed is lost.',
+      );
     }
   }
 
-  void _showError(String msg) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  void _close() {
+    if (Navigator.of(context).canPop()) {
+      Navigator.pop(context);
+    } else {
+      context.go('/admin/products');
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final productId = widget.productId;
     if (widget.productToEdit == null && productId != null) {
-      final productAsync = ref.watch(productByIdProvider(productId));
-      return productAsync.when(
-        data: (product) {
-          if (product == null) {
-            return _buildMessageScaffold(
-              title: 'Product unavailable',
-              message: 'This product could not be found.',
-            );
-          }
-          _populateForm(product);
-          return _buildEditorScaffold();
-        },
-        loading: () => _buildLoadingScaffold(),
-        error: (error, _) => _buildMessageScaffold(
-          title: 'Product unavailable',
-          message: 'Could not load this product: $error',
-        ),
-      );
+      return ref
+          .watch(productByIdProvider(productId))
+          .when(
+            data: (product) {
+              if (product == null) {
+                return _scaffold(
+                  const AdminNotice(
+                    icon: Icons.search_off,
+                    title: 'This product was removed',
+                  ),
+                );
+              }
+              _fillForm(product);
+              return _scaffold(_buildForm());
+            },
+            loading: () =>
+                _scaffold(const Center(child: CircularProgressIndicator())),
+            error: (_, __) => _scaffold(
+              AdminNotice.loadFailed(
+                onRetry: () => ref.invalidate(productByIdProvider(productId)),
+              ),
+            ),
+          );
     }
-
-    return _buildEditorScaffold();
+    return _scaffold(_buildForm());
   }
 
-  Widget _buildLoadingScaffold() {
+  Widget _scaffold(Widget body) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF5F7F3),
-      appBar: _buildAppBar(),
-      body: const Center(child: CircularProgressIndicator()),
+      backgroundColor: const Color(0xFFF8FAF8),
+      appBar: AppBar(
+        leading: BackButton(onPressed: _close),
+        title: Text(_isEditing ? 'Edit product' : 'Add a new product'),
+        backgroundColor: Colors.white,
+        foregroundColor: Colors.black,
+      ),
+      body: body,
     );
   }
 
-  Widget _buildMessageScaffold({
-    required String title,
-    required String message,
-  }) {
-    return Scaffold(
-      backgroundColor: const Color(0xFFF5F7F3),
-      appBar: _buildAppBar(),
-      body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(
-                Icons.inventory_2_outlined,
-                size: 42,
-                color: Color(0xFF7A7F7A),
-              ),
-              const SizedBox(height: 12),
-              Text(
-                title,
-                style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w800,
+  Widget _buildForm() {
+    return Form(
+      key: _formKey,
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 40),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _label('1. Photo'),
+                _buildPhoto(),
+                _error(_photoMissing ? 'Add a photo of the product' : null),
+                _label('2. Name'),
+                TextFormField(
+                  controller: _nameController,
+                  textCapitalization: TextCapitalization.sentences,
+                  decoration: _decoration('For example: Tomatoes'),
+                  validator: (value) => value == null || value.trim().isEmpty
+                      ? 'Type the name of the product'
+                      : null,
                 ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                message,
-                textAlign: TextAlign.center,
-                style: const TextStyle(color: Colors.black54),
-              ),
-              const SizedBox(height: 18),
-              FilledButton.icon(
-                onPressed: () => context.go('/admin/products'),
-                icon: const Icon(Icons.arrow_back),
-                label: const Text('Back to Products'),
-              ),
-            ],
+                _label('3. Which group is it in?'),
+                AdminChoiceBar<String>(
+                  options: _categories,
+                  selected: _categoryId ?? '',
+                  onSelected: (id) => setState(() {
+                    _categoryId = id;
+                    _categoryMissing = false;
+                  }),
+                ),
+                _error(_categoryMissing ? 'Choose one group' : null),
+                _label('4. Price in UGX'),
+                TextFormField(
+                  controller: _priceController,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  decoration: _decoration('For example: 5000'),
+                  validator: (value) => (int.tryParse(value ?? '') ?? 0) <= 0
+                      ? 'Type the price, for example 5000'
+                      : null,
+                ),
+                _label('5. The price is for one...'),
+                AdminChoiceBar<String>(
+                  options: {for (final unit in _commonUnits) unit: unit},
+                  selected: _unitController.text.trim().toLowerCase(),
+                  onSelected: (unit) =>
+                      setState(() => _unitController.text = unit),
+                ),
+                const SizedBox(height: 10),
+                TextFormField(
+                  controller: _unitController,
+                  onChanged: (_) => setState(() {}),
+                  decoration: _decoration('Or type your own, like 500g'),
+                  validator: (value) => value == null || value.trim().isEmpty
+                      ? 'Choose or type what the price is for'
+                      : null,
+                ),
+                _label('6. Description (you can skip this)'),
+                TextFormField(
+                  controller: _descriptionController,
+                  minLines: 2,
+                  maxLines: 4,
+                  textCapitalization: TextCapitalization.sentences,
+                  decoration: _decoration('Tell customers about it'),
+                ),
+                const SizedBox(height: 28),
+                FilledButton(
+                  onPressed: _saving ? null : _save,
+                  style: adminPrimaryButton(),
+                  child: Text(
+                    _saving
+                        ? 'Saving, please wait...'
+                        : _isEditing
+                        ? 'Save changes'
+                        : 'Put it in the shop',
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
     );
   }
 
-  PreferredSizeWidget _buildAppBar() {
-    return AppBar(
-      title: Text(_isEditing ? 'Edit Product' : 'New Product'),
-      backgroundColor: Colors.white,
-      foregroundColor: Colors.black,
-      elevation: 0,
-    );
-  }
-
-  Widget _buildEditorScaffold() {
-    return Scaffold(
-      backgroundColor: const Color(0xFFF5F7F3),
-      appBar: _buildAppBar(),
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 1080),
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.all(24.0),
-                  child: LayoutBuilder(
-                    builder: (context, constraints) {
-                      final isWide = constraints.maxWidth >= 820;
-                      final imagePicker = GestureDetector(
-                        onTap: _pickImage,
-                        child: Container(
-                          height: isWide ? 420 : 240,
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(color: const Color(0xFFE0E5DE)),
-                          ),
-                          child: _buildImagePreview(),
-                        ),
-                      );
-                      final formPanel = Container(
-                        padding: const EdgeInsets.all(24),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: const Color(0xFFE0E5DE)),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Text(
-                              _isEditing
-                                  ? 'Edit inventory item'
-                                  : 'Create inventory item',
-                              style: const TextStyle(
-                                fontSize: 20,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                            const SizedBox(height: 20),
-                            _buildForm(),
-                            const SizedBox(height: 28),
-                            FilledButton.icon(
-                              onPressed: _uploadProduct,
-                              icon: Icon(
-                                _isEditing
-                                    ? Icons.save_outlined
-                                    : Icons.publish_outlined,
-                              ),
-                              label: Text(
-                                _isEditing
-                                    ? 'Update Product'
-                                    : 'Publish Product',
-                              ),
-                              style: FilledButton.styleFrom(
-                                backgroundColor: const Color(0xFF2E7D32),
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 18,
-                                ),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(12),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
-
-                      if (!isWide) {
-                        return Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            imagePicker,
-                            const SizedBox(height: 20),
-                            formPanel,
-                          ],
-                        );
-                      }
-
-                      return Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(flex: 5, child: imagePicker),
-                          const SizedBox(width: 24),
-                          Expanded(flex: 6, child: formPanel),
-                        ],
-                      );
-                    },
-                  ),
-                ),
-              ),
-            ),
-    );
-  }
-
-  Widget _buildImagePreview() {
-    if (_previewBytes != null) {
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(8),
-        child: Image.memory(_previewBytes!, fit: BoxFit.cover),
-      );
-    }
-
-    final urlInput = _imageUrlController.text.trim();
-    final url = urlInput.isNotEmpty
-        ? urlInput
-        : (_existingImageUrl ?? '').trim();
-
-    if (url.startsWith('http://') || url.startsWith('https://')) {
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(8),
-        child: CachedNetworkImage(
-          imageUrl: url,
-          fit: BoxFit.cover,
-          placeholder: (context, url) =>
-              const Center(child: CircularProgressIndicator()),
-          errorWidget: (context, url, error) => const Icon(Icons.error),
+  Widget _buildPhoto() {
+    final bytes = _newPhotoBytes;
+    final hasPhoto = bytes != null || _currentPhotoUrl.isNotEmpty;
+    return Material(
+      color: Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(
+          color: _photoMissing
+              ? const Color(0xFFC62828)
+              : const Color(0xFFD5DDD5),
         ),
-      );
-    } else if (url.isNotEmpty) {
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(8),
-        child: Image.asset(
-          url,
-          fit: BoxFit.cover,
-          errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_outlined),
-        ),
-      );
-    }
-
-    return const Column(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        Icon(Icons.add_a_photo_outlined, size: 40, color: Colors.grey),
-        SizedBox(height: 8),
-        Text('Select Product Photo', style: TextStyle(color: Colors.grey)),
-      ],
-    );
-  }
-
-  InputDecoration _inputDecoration(String label) {
-    return InputDecoration(
-      labelText: label,
-      labelStyle: const TextStyle(color: Colors.black54),
-      filled: true,
-      fillColor: Colors.white,
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-        borderSide: BorderSide(color: Colors.green.shade100),
       ),
-      enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-        borderSide: BorderSide(color: Colors.green.shade100),
-      ),
-      focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-        borderSide: const BorderSide(color: Color(0xFF2E7D32)),
-      ),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-    );
-  }
-
-  Widget _buildForm() {
-    return Column(
-      children: [
-        DropdownButtonFormField<String>(
-          initialValue: _selectedCategoryId,
-          items: _categories
-              .map(
-                (c) =>
-                    DropdownMenuItem(value: c['id'], child: Text(c['name']!)),
-              )
-              .toList(),
-          onChanged: (val) => setState(() => _selectedCategoryId = val),
-          decoration: _inputDecoration('Category'),
-          dropdownColor: Colors.white,
-        ),
-        const SizedBox(height: 16),
-        TextField(
-          controller: _nameController,
-          decoration: _inputDecoration('Product Name'),
-        ),
-        const SizedBox(height: 16),
-        TextField(
-          controller: _descriptionController,
-          maxLines: 3,
-          decoration: _inputDecoration('Description'),
-        ),
-        const SizedBox(height: 16),
-        Row(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: _saving ? null : _pickPhoto,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Expanded(
-              child: TextField(
-                controller: _priceController,
-                keyboardType: TextInputType.number,
-                decoration: _inputDecoration('Price (UGX)'),
+            if (hasPhoto)
+              SizedBox(
+                height: 240,
+                child: bytes != null
+                    ? Image.memory(bytes, fit: BoxFit.cover)
+                    : ProductImage(_currentPhotoUrl, fullSize: true),
               ),
-            ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: TextField(
-                controller: _unitController,
-                decoration: _inputDecoration('Unit (e.g. / Kg)'),
+            Padding(
+              padding: EdgeInsets.symmetric(vertical: hasPhoto ? 14 : 44),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Icon(Icons.add_a_photo_outlined, color: adminGreen),
+                  const SizedBox(width: 10),
+                  Flexible(
+                    child: Text(
+                      hasPhoto ? 'Change the photo' : 'Tap to add a photo',
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                        color: adminGreen,
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ],
         ),
-        const SizedBox(height: 16),
-        TextField(
-          controller: _imageUrlController,
-          decoration: _inputDecoration('Image URL (Optional)'),
-        ),
-      ],
+      ),
     );
   }
+
+  Widget _label(String text) => Padding(
+    padding: const EdgeInsets.only(top: 22, bottom: 8),
+    child: Text(
+      text,
+      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+    ),
+  );
+
+  /// Always in the list, even when empty: adding it later would shift the
+  /// fields below and make them forget their own error messages.
+  Widget _error(String? text) => text == null
+      ? const SizedBox.shrink()
+      : Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Text(
+            text,
+            style: const TextStyle(color: Color(0xFFC62828), fontSize: 13),
+          ),
+        );
+
+  InputDecoration _decoration(String hint) => InputDecoration(
+    hintText: hint,
+    hintStyle: const TextStyle(color: Colors.black38),
+    filled: true,
+    fillColor: Colors.white,
+    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+    enabledBorder: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(12),
+      borderSide: const BorderSide(color: Color(0xFFD5DDD5)),
+    ),
+  );
 }

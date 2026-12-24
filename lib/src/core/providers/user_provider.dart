@@ -11,12 +11,22 @@ final allUsersProvider = StreamProvider<List<AppUser>>((ref) {
         id: doc.id,
         name: _stringField(data['name'], fallback: 'Guest'),
         email: _stringField(data['email'], fallback: 'No email'),
+        phone: _stringField(data['contact'], fallback: ''),
         role: _stringField(data['role'], fallback: 'customer').toLowerCase(),
         createdAt: parseUserCreatedAt(data['createdAt']),
       );
     }).toList()..sort(_newestFirst);
   });
 });
+
+/// Changes what someone may do. Firestore only allows this for admins.
+final updateUserRoleProvider =
+    Provider<Future<void> Function(String userId, String role)>(
+      (ref) => (userId, role) => FirebaseFirestore.instance
+          .collection('users')
+          .doc(userId)
+          .update({'role': role}),
+    );
 
 /// Accounts without a sign-up date go last.
 int _newestFirst(AppUser a, AppUser b) {
@@ -46,6 +56,7 @@ class AppUser {
   final String id;
   final String name;
   final String email;
+  final String phone;
   final String role;
   final DateTime? createdAt;
 
@@ -53,6 +64,7 @@ class AppUser {
     required this.id,
     required this.name,
     required this.email,
+    this.phone = '',
     required this.role,
     this.createdAt,
   });

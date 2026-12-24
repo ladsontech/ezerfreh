@@ -27,7 +27,7 @@ class _BottomNavigationState extends State<BottomNavigation> {
       case 'admin':
         return [
           const AdminOverviewTab(),
-          const AdminProductsListScreen(isTab: true),
+          const AdminProductsListScreen(),
           const AdminOrdersScreen(),
           const AdminUsersScreen(),
           const ProfileScreen(),

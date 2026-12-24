@@ -1,6 +1,7 @@
 import 'package:ezer_fresh/src/core/providers/order_provider.dart';
 import 'package:ezer_fresh/src/core/providers/providers.dart';
 import 'package:ezer_fresh/src/domain/models/order_status.dart';
+import 'package:ezer_fresh/src/presentation/features/admin/widgets/admin_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -76,8 +77,16 @@ class EzerHeaderScaffold extends ConsumerWidget {
                   ],
                   _buildHeaderIcon(
                     icon: Icons.logout,
+                    tooltip: 'Log out',
                     color: Colors.redAccent,
                     onPressed: () async {
+                      final sure = await confirmAction(
+                        context,
+                        title: 'Log out?',
+                        message: 'You will need to sign in again next time.',
+                        confirmLabel: 'Yes, log out',
+                      );
+                      if (!sure) return;
                       await ref.read(authServiceProvider).signOut();
                       if (context.mounted) context.go('/login');
                     },
@@ -107,6 +116,7 @@ class _NewOrdersBell extends ConsumerWidget {
       isLabelVisible: waiting > 0,
       child: _buildHeaderIcon(
         icon: Icons.notifications_none,
+        tooltip: 'New orders',
         onPressed: () => context.go('/admin/orders'),
       ),
     );
@@ -116,6 +126,7 @@ class _NewOrdersBell extends ConsumerWidget {
 Widget _buildHeaderIcon({
   required IconData icon,
   required VoidCallback onPressed,
+  required String tooltip,
   Color? color,
 }) {
   return Container(
@@ -131,6 +142,7 @@ Widget _buildHeaderIcon({
       ],
     ),
     child: IconButton(
+      tooltip: tooltip,
       onPressed: onPressed,
       icon: Icon(icon, color: color ?? Colors.black87, size: 20),
       padding: const EdgeInsets.all(8),
