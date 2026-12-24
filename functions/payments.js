@@ -93,7 +93,7 @@ function createPayments({ db, client, callbackUrl, onReview }) {
       logger.error('MarzPay collection failed', {
         paymentId,
         status: error.status,
-        message: error.message,
+        errorMessage: error.message,
       });
       if (error.isRejection) {
         await settle(paymentId, { status: 'failed' });
