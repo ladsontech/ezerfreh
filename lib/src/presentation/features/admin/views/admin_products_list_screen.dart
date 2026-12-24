@@ -1,15 +1,16 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:ezer_fresh/src/core/providers/product_provider.dart';
 import 'package:ezer_fresh/src/domain/models/product_model.dart';
+import 'package:ezer_fresh/src/presentation/features/admin/widgets/admin_ui.dart';
+import 'package:ezer_fresh/src/presentation/widgets/product_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:intl/intl.dart';
 
+/// Everything on sale, with the two everyday jobs (new price, edit) as buttons.
 class AdminProductsListScreen extends ConsumerStatefulWidget {
-  final bool isTab;
-  const AdminProductsListScreen({super.key, this.isTab = false});
+  const AdminProductsListScreen({super.key});
 
   @override
   ConsumerState<AdminProductsListScreen> createState() =>
@@ -19,10 +20,10 @@ class AdminProductsListScreen extends ConsumerStatefulWidget {
 class _AdminProductsListScreenState
     extends ConsumerState<AdminProductsListScreen> {
   String _query = '';
-  String _category = 'All';
+  String _category = 'all';
 
   static const _categories = {
-    'All': 'All',
+    'all': 'All',
     '1': 'Vegetables',
     '2': 'Fruits',
     '3': 'Herbs',
@@ -31,443 +32,303 @@ class _AdminProductsListScreenState
 
   @override
   Widget build(BuildContext context) {
-    final productsAsyncValue = ref.watch(adminProductsProvider);
-
-    Widget content = productsAsyncValue.when(
-      data: (products) {
-        final filtered = products.where((product) {
-          final matchesSearch =
-              _query.isEmpty ||
-              product.name.toLowerCase().contains(_query.toLowerCase()) ||
-              product.description.toLowerCase().contains(_query.toLowerCase());
-          final matchesCategory =
-              _category == 'All' || product.categoryId == _category;
-          return matchesSearch && matchesCategory;
-        }).toList();
-
-        return Column(
-          children: [
-            _buildProductToolbar(context, products.length, filtered.length),
-            Expanded(
-              child: filtered.isEmpty
-                  ? const Center(child: Text('No matching products found.'))
-                  : LayoutBuilder(
-                      builder: (context, constraints) {
-                        final isWide = constraints.maxWidth >= 900;
-                        if (isWide) {
-                          return _buildDesktopTable(context, filtered);
-                        }
-                        return GridView.builder(
-                          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-                          gridDelegate:
-                              const SliverGridDelegateWithMaxCrossAxisExtent(
-                                maxCrossAxisExtent: 240,
-                                crossAxisSpacing: 14,
-                                mainAxisSpacing: 14,
-                                childAspectRatio: 0.58,
-                              ),
-                          itemCount: filtered.length,
-                          itemBuilder: (context, index) =>
-                              _buildProductCard(context, filtered[index]),
-                        );
-                      },
-                    ),
-            ),
-          ],
+    return ref
+        .watch(adminProductsProvider)
+        .when(
+          data: _buildList,
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (_, __) => AdminNotice.loadFailed(
+            onRetry: () => ref.invalidate(adminProductsProvider),
+          ),
         );
-      },
-      loading: () => const Center(child: CircularProgressIndicator()),
-      error: (error, stackTrace) => Center(child: Text('Error: $error')),
-    );
-
-    if (widget.isTab) return content;
-
-    return Scaffold(
-      appBar: AppBar(title: const Text('Manage Products')),
-      body: content,
-    );
   }
 
-  Widget _buildProductToolbar(
-    BuildContext context,
-    int totalCount,
-    int filteredCount,
-  ) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final compact = constraints.maxWidth < 760;
-          final search = SizedBox(
-            height: 38,
-            child: TextField(
-              onChanged: (value) => setState(() => _query = value),
-              decoration: InputDecoration(
-                prefixIcon: const Icon(
-                  Icons.search,
-                  color: Colors.grey,
-                  size: 18,
-                ),
-                hintText: 'Search products',
-                hintStyle: const TextStyle(color: Colors.grey, fontSize: 13),
-                contentPadding: const EdgeInsets.symmetric(vertical: 8),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(8),
-                  borderSide: const BorderSide(color: Color(0xFFE0E0E0)),
-                ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(8),
-                  borderSide: const BorderSide(color: Color(0xFFE0E0E0)),
-                ),
-                filled: true,
-                fillColor: Colors.white,
-              ),
-            ),
-          );
-          final category = SizedBox(
-            height: 38,
-            child: DropdownButtonFormField<String>(
-              initialValue: _category,
-              decoration: InputDecoration(
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 8,
-                ),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(8),
-                  borderSide: const BorderSide(color: Color(0xFFE0E0E0)),
-                ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(8),
-                  borderSide: const BorderSide(color: Color(0xFFE0E0E0)),
-                ),
-                filled: true,
-                fillColor: Colors.white,
-              ),
-              isDense: true,
-              style: const TextStyle(
-                color: Colors.black87,
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-              ),
-              dropdownColor: Colors.white,
-              items: _categories.entries
-                  .map(
-                    (e) => DropdownMenuItem(value: e.key, child: Text(e.value)),
-                  )
-                  .toList(),
-              onChanged: (value) => setState(() => _category = value ?? 'All'),
-            ),
+  Widget _buildList(List<Product> products) {
+    final query = _query.trim().toLowerCase();
+    final shown =
+        products
+            .where(
+              (product) =>
+                  (_category == 'all' || product.categoryId == _category) &&
+                  product.name.toLowerCase().contains(query),
+            )
+            .toList()
+          ..sort(
+            (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
           );
 
-          final count = Text(
-            '$filteredCount / $totalCount',
-            style: const TextStyle(
-              fontWeight: FontWeight.w600,
-              fontSize: 12,
-              color: Colors.grey,
-            ),
-          );
-          final addButton = FilledButton.icon(
-            onPressed: () => context.push('/admin/upload'),
-            icon: const Icon(Icons.add, size: 16),
-            label: const Text('Add', style: TextStyle(fontSize: 13)),
-            style: FilledButton.styleFrom(
-              backgroundColor: const Color(0xFF2E7D32),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(8),
-              ),
-              minimumSize: const Size(0, 36),
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-            ),
-          );
-
-          if (compact) {
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 900),
+        child: ListView.builder(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
+          itemCount: shown.length + 1,
+          itemBuilder: (context, index) {
+            if (index > 0) {
+              final product = shown[index - 1];
+              return Padding(
+                key: ValueKey(product.id),
+                padding: const EdgeInsets.only(bottom: 8),
+                child: _ProductRow(product: product),
+              );
+            }
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                search,
-                const SizedBox(height: 12),
-                category,
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(child: count),
-                    addButton,
-                  ],
+                FilledButton.icon(
+                  onPressed: () => context.push('/admin/upload'),
+                  style: adminPrimaryButton(),
+                  icon: const Icon(Icons.add),
+                  label: const Text('Add a new product'),
                 ),
+                const SizedBox(height: 12),
+                AdminSearchField(
+                  hint: 'Find a product',
+                  onChanged: (value) => setState(() => _query = value),
+                ),
+                const SizedBox(height: 12),
+                AdminChoiceBar<String>(
+                  options: _categories,
+                  counts: {
+                    for (final id in _categories.keys)
+                      id: id == 'all'
+                          ? products.length
+                          : products.where((p) => p.categoryId == id).length,
+                  },
+                  selected: _category,
+                  onSelected: (id) => setState(() => _category = id),
+                ),
+                const SizedBox(height: 14),
+                if (shown.isEmpty)
+                  const AdminNotice(
+                    icon: Icons.search_off,
+                    title: 'No product found',
+                  ),
               ],
             );
-          }
-
-          return Row(
-            children: [
-              SizedBox(width: 320, child: search),
-              const SizedBox(width: 12),
-              SizedBox(width: 180, child: category),
-              const SizedBox(width: 16),
-              Expanded(child: count),
-              addButton,
-            ],
-          );
-        },
-      ),
-    );
-  }
-
-  Widget _buildDesktopTable(BuildContext context, List<Product> products) {
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
-      children: [
-        Container(
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: const Color(0xFFE8ECE8)),
-          ),
-          child: DataTable(
-            headingRowColor: WidgetStateProperty.all(const Color(0xFFF7FAF6)),
-            dataRowMinHeight: 72,
-            dataRowMaxHeight: 82,
-            columns: const [
-              DataColumn(label: Text('PRODUCT')),
-              DataColumn(label: Text('CATEGORY')),
-              DataColumn(label: Text('PRICE')),
-              DataColumn(label: Text('UNIT')),
-              DataColumn(label: Text('ACTIONS')),
-            ],
-            rows: products
-                .map(
-                  (product) => DataRow(
-                    cells: [
-                      DataCell(_ProductNameCell(product: product)),
-                      DataCell(
-                        Text(_categories[product.categoryId] ?? 'Other'),
-                      ),
-                      DataCell(
-                        Text(
-                          'UGX ${NumberFormat('#,##0').format(product.price)}',
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                      DataCell(Text(product.unit)),
-                      DataCell(_ProductActions(product: product)),
-                    ],
-                  ),
-                )
-                .toList(),
-          ),
+          },
         ),
-      ],
-    );
-  }
-
-  Widget _buildProductCard(BuildContext context, Product product) {
-    return Container(
-      clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: const Color(0xFFE8ECE8)),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withAlpha(8),
-            blurRadius: 12,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          AspectRatio(aspectRatio: 1.3, child: _ProductImage(product: product)),
-          Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  product.name,
-                  style: const TextStyle(fontWeight: FontWeight.w800),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  _categories[product.categoryId] ?? 'Other',
-                  style: const TextStyle(color: Colors.black54, fontSize: 12),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  'UGX ${NumberFormat('#,##0').format(product.price)} ${product.unit}',
-                  style: TextStyle(
-                    color: Colors.green[700],
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                _ProductActions(product: product),
-              ],
-            ),
-          ),
-        ],
       ),
     );
   }
 }
 
-class _ProductNameCell extends StatelessWidget {
+class _ProductRow extends ConsumerWidget {
   final Product product;
 
-  const _ProductNameCell({required this.product});
+  const _ProductRow({required this.product});
 
   @override
-  Widget build(BuildContext context) {
-    return Row(
+  Widget build(BuildContext context, WidgetRef ref) {
+    final details = Row(
       children: [
-        SizedBox(
-          width: 54,
-          height: 54,
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(8),
-            child: _ProductImage(product: product),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(10),
+          child: SizedBox(
+            width: 64,
+            height: 64,
+            child: ProductImage(product.imageUrl),
           ),
         ),
-        const SizedBox(width: 12),
-        SizedBox(
-          width: 240,
+        const SizedBox(width: 14),
+        Expanded(
           child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
                 product.name,
-                style: const TextStyle(fontWeight: FontWeight.w800),
-                maxLines: 1,
+                maxLines: 2,
                 overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                ),
               ),
+              const SizedBox(height: 3),
               Text(
-                product.description,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: Colors.black54, fontSize: 12),
+                '${formatUgx(product.price)} ${product.unit}',
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: adminGreen,
+                ),
               ),
             ],
           ),
         ),
       ],
     );
-  }
-}
-
-class _ProductActions extends ConsumerWidget {
-  final Product product;
-
-  const _ProductActions({required this.product});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Tooltip(
-          message: 'Edit product',
-          child: IconButton.filledTonal(
-            onPressed: () => context.push(
-              '/admin/products/${Uri.encodeComponent(product.id)}/edit',
-            ),
-            icon: const Icon(Icons.edit_outlined, size: 18),
-          ),
+    final buttons = [
+      OutlinedButton(
+        onPressed: () => _changePrice(context, ref),
+        style: adminSecondaryButton(),
+        child: const Text('Change price'),
+      ),
+      const SizedBox(width: 8),
+      OutlinedButton(
+        onPressed: () => context.push(
+          '/admin/products/${Uri.encodeComponent(product.id)}/edit',
         ),
-        const SizedBox(width: 8),
-        Tooltip(
-          message: 'Delete product',
-          child: IconButton(
-            onPressed: () => _confirmDelete(context, ref, product),
-            icon: const Icon(Icons.delete_outline, color: Colors.red),
-          ),
-        ),
-      ],
+        style: adminSecondaryButton(),
+        child: const Text('Edit'),
+      ),
+      IconButton(
+        tooltip: 'Remove ${product.name}',
+        onPressed: () => _remove(context, ref),
+        icon: const Icon(Icons.delete_outline, color: Color(0xFFC62828)),
+      ),
+    ];
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: adminPanel(),
+      child: LayoutBuilder(
+        builder: (context, constraints) => constraints.maxWidth >= 600
+            ? Row(children: [Expanded(child: details), ...buttons])
+            : Column(
+                children: [
+                  details,
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [Expanded(child: buttons[0]), ...buttons.skip(1)],
+                  ),
+                ],
+              ),
+      ),
     );
   }
 
-  Future<void> _confirmDelete(
+  Future<void> _changePrice(BuildContext context, WidgetRef ref) async {
+    final price = await showDialog<int>(
+      context: context,
+      builder: (_) => _PriceDialog(product: product),
+    );
+    if (price == null || price == product.price || !context.mounted) return;
+    await _save(
+      context,
+      ref,
+      (doc) => doc.update({
+        'price': price,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }),
+      '${product.name} now costs ${formatUgx(price)}.',
+    );
+  }
+
+  Future<void> _remove(BuildContext context, WidgetRef ref) async {
+    final sure = await confirmAction(
+      context,
+      title: 'Remove ${product.name}?',
+      message:
+          'Customers will no longer see it. To sell it again you will have to add it as a new product.',
+      confirmLabel: 'Yes, remove it',
+      dangerous: true,
+    );
+    if (!sure || !context.mounted) return;
+    await _save(
+      context,
+      ref,
+      (doc) => doc.delete(),
+      '${product.name} was removed.',
+    );
+  }
+
+  Future<void> _save(
     BuildContext context,
     WidgetRef ref,
-    Product product,
+    Future<void> Function(DocumentReference<Map<String, dynamic>> doc) write,
+    String message,
   ) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Delete Product?'),
-        content: Text('Delete ${product.name} from the shop?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
+    // This row may be gone by the time the change is saved.
+    final messenger = ScaffoldMessenger.of(context);
+    final container = ProviderScope.containerOf(context, listen: false);
+    try {
+      await write(
+        FirebaseFirestore.instance.collection('products').doc(product.id),
+      );
+      await container.read(productRepositoryProvider).clearCache();
+      container.invalidate(allProductsProvider);
+      messenger.showSnackBar(SnackBar(content: Text(message)));
+    } catch (error) {
+      debugPrint('Product change failed: $error');
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('That did not save. Check your internet and try again.'),
+        ),
+      );
+    }
+  }
+}
+
+class _PriceDialog extends StatefulWidget {
+  final Product product;
+
+  const _PriceDialog({required this.product});
+
+  @override
+  State<_PriceDialog> createState() => _PriceDialogState();
+}
+
+class _PriceDialogState extends State<_PriceDialog> {
+  final _controller = TextEditingController();
+  String? _error;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final price = int.tryParse(_controller.text);
+    if (price == null || price <= 0) {
+      setState(() => _error = 'Type the new price, for example 5000');
+      return;
+    }
+    Navigator.pop(context, price);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final product = widget.product;
+    return AlertDialog(
+      title: Text('New price for ${product.name}'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'It costs ${formatUgx(product.price)} ${product.unit} now.',
+            style: const TextStyle(fontSize: 15),
           ),
-          FilledButton.tonalIcon(
-            onPressed: () => Navigator.pop(context, true),
-            icon: const Icon(Icons.delete_outline),
-            label: const Text('Delete'),
+          const SizedBox(height: 14),
+          TextField(
+            controller: _controller,
+            autofocus: true,
+            keyboardType: TextInputType.number,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            onSubmitted: (_) => _submit(),
+            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+            decoration: InputDecoration(
+              labelText: 'New price',
+              prefixText: 'UGX ',
+              errorText: _error,
+              border: const OutlineInputBorder(),
+            ),
           ),
         ],
       ),
-    );
-
-    if (confirmed != true) return;
-
-    await FirebaseFirestore.instance
-        .collection('products')
-        .doc(product.id)
-        .delete();
-    await ref.read(productRepositoryProvider).clearCache();
-    ref.invalidate(allProductsProvider);
-    ref.invalidate(adminProductsProvider);
-    if (!context.mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text('${product.name} deleted')));
-  }
-}
-
-class _ProductImage extends StatelessWidget {
-  final Product product;
-
-  const _ProductImage({required this.product});
-
-  @override
-  Widget build(BuildContext context) {
-    final imageUrl = product.imageUrl.trim();
-    if (imageUrl.startsWith('http://') || imageUrl.startsWith('https://')) {
-      return CachedNetworkImage(
-        imageUrl: imageUrl,
-        fit: BoxFit.cover,
-        maxWidthDiskCache: 300,
-        placeholder: (context, url) =>
-            const Center(child: CircularProgressIndicator(strokeWidth: 2)),
-        errorWidget: (context, url, error) => const _ProductImageFallback(),
-      );
-    }
-    if (imageUrl.isNotEmpty && !imageUrl.contains('placeholder')) {
-      return Image.asset(
-        imageUrl,
-        fit: BoxFit.cover,
-        errorBuilder: (_, __, ___) => const _ProductImageFallback(),
-      );
-    }
-    return const _ProductImageFallback();
-  }
-}
-
-class _ProductImageFallback extends StatelessWidget {
-  const _ProductImageFallback();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      color: const Color(0xFFF2F6F0),
-      child: const Icon(Icons.shopping_basket_outlined, color: Colors.grey),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('No, go back'),
+        ),
+        FilledButton(
+          onPressed: _submit,
+          style: FilledButton.styleFrom(backgroundColor: adminGreen),
+          child: const Text('Save price'),
+        ),
+      ],
     );
   }
 }

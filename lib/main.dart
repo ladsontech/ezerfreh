@@ -13,6 +13,7 @@ import 'package:google_fonts/google_fonts.dart';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
+  final fonts = loadFonts();
   try {
     await Firebase.initializeApp(
       options: DefaultFirebaseOptions.currentPlatform,
@@ -25,7 +26,7 @@ void main() async {
     debugPrint('Firebase init error: $e');
   }
 
-  await loadFonts();
+  await fonts;
 
   runApp(const ProviderScope(child: MyApp()));
 

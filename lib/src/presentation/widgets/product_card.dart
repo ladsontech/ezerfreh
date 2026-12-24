@@ -1,4 +1,4 @@
-import 'package:cached_network_image/cached_network_image.dart';
+import 'package:ezer_fresh/src/presentation/widgets/product_image.dart';
 import 'package:ezer_fresh/src/core/providers/cart_provider.dart';
 import 'package:ezer_fresh/src/domain/models/product_model.dart';
 import 'package:flutter/material.dart';
@@ -74,7 +74,7 @@ class _ProductCardState extends ConsumerState<ProductCard> {
                       clipBehavior: Clip.antiAlias,
                       child: Hero(
                         tag: 'product-${product.id}',
-                        child: _buildProductImage(product.imageUrl),
+                        child: ProductImage(product.imageUrl, iconSize: 40),
                       ),
                     ),
                     if (product.categoryName != null &&
@@ -212,48 +212,6 @@ class _ProductCardState extends ConsumerState<ProductCard> {
             ],
           ),
         ),
-      ),
-    );
-  }
-
-  Widget _buildProductImage(String url) {
-    final trimmedUrl = url.trim();
-
-    if (trimmedUrl.isEmpty) {
-      return const Center(
-        child: Icon(
-          Icons.shopping_basket_outlined,
-          size: 40,
-          color: Color(0xFFA5D6A7),
-        ),
-      );
-    }
-
-    if (trimmedUrl.startsWith('http')) {
-      return CachedNetworkImage(
-        imageUrl: trimmedUrl,
-        fit: BoxFit.cover,
-        placeholder: (context, url) => const Center(
-          child: SizedBox(
-            height: 20,
-            width: 20,
-            child: CircularProgressIndicator(
-              strokeWidth: 2,
-              color: Color(0xFF2E7D32),
-            ),
-          ),
-        ),
-        errorWidget: (context, url, error) => const Center(
-          child: Icon(Icons.broken_image, color: Color(0xFFA5D6A7), size: 36),
-        ),
-      );
-    }
-
-    return Image.asset(
-      trimmedUrl,
-      fit: BoxFit.cover,
-      errorBuilder: (context, error, stackTrace) => const Center(
-        child: Icon(Icons.image_not_supported, color: Color(0xFFA5D6A7), size: 36),
       ),
     );
   }

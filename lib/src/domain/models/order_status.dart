@@ -34,6 +34,18 @@ enum OrderStatus {
     }
   }
 
+  /// Everyday wording for shop managers. [label] is what is stored.
+  String get simpleLabel => switch (this) {
+    pending => 'New',
+    processing => 'Packing',
+    readyForPickup => 'Packed',
+    assigned => 'Rider chosen',
+    pickedUp || onTheWay => 'On the way',
+    arrived => 'Rider arrived',
+    completed => 'Delivered',
+    cancelled => 'Cancelled',
+  };
+
   static OrderStatus fromString(String value) {
     final normalized = value.trim().toLowerCase();
     return switch (normalized) {

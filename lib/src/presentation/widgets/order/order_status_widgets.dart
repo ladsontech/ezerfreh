@@ -87,14 +87,22 @@ class OrderStatusBadge extends StatelessWidget {
   final OrderStatus status;
   final bool compact;
 
+  /// Uses the everyday wording shown to shop managers, in larger text.
+  final bool simple;
+
   const OrderStatusBadge({
     super.key,
     required this.status,
     this.compact = false,
+    this.simple = false,
   });
 
   @override
   Widget build(BuildContext context) {
+    // Darker than the usual colour, which is too pale for text.
+    final textColor = simple
+        ? Color.lerp(status.color, Colors.black, 0.4)!
+        : status.color;
     return Container(
       padding: EdgeInsets.symmetric(
         horizontal: compact ? 8 : 10,
@@ -107,17 +115,17 @@ class OrderStatusBadge extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(status.icon, size: compact ? 12 : 14, color: status.color),
+          Icon(status.icon, size: compact ? 12 : 14, color: textColor),
           const SizedBox(width: 4),
           ConstrainedBox(
             constraints: BoxConstraints(maxWidth: compact ? 108 : 144),
             child: Text(
-              status.label,
+              simple ? status.simpleLabel : status.label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: GoogleFonts.lato(
-                color: status.color,
-                fontSize: compact ? 10 : 11,
+                color: textColor,
+                fontSize: simple ? 13 : (compact ? 10 : 11),
                 fontWeight: FontWeight.w700,
               ),
             ),

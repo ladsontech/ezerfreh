@@ -106,6 +106,16 @@ class PaymentService {
         );
   }
 
+  /// Why no prompt may arrive: `sandbox`, `no-response`, or null when all is
+  /// well.
+  Stream<String?> watchProblem(String paymentId) {
+    return FirebaseFirestore.instance
+        .collection('payments')
+        .doc(paymentId)
+        .snapshots()
+        .map((snapshot) => snapshot.data()?['problem'] as String?);
+  }
+
   Future<PaymentStatus> _call(String name, Map<String, dynamic> data) async {
     final result = await _functions
         .httpsCallable(

@@ -106,7 +106,7 @@ exports.notifyStaffOnOrderCreated = onDocumentCreated(
     const tasks = [
       sendToRoles(adminRoles, {
         notification: {
-          title: 'New order placed',
+          title: 'New order to pack',
           body: adminBody,
         },
         data: {
@@ -186,20 +186,27 @@ exports.notifyOrderStatusChanged = onDocumentUpdated(
       customerBody = 'Your order has been cancelled.';
     }
 
-    const tasks = [
-      sendToRoles(adminRoles, {
-        notification: {
-          title: 'Order status changed',
-          body: `Order changed status from ${previousStatus || 'Pending'} to ${status}.`,
-        },
-        data: {
-          type: 'order_status_changed',
-          orderId,
-          previousStatus,
-          status,
-        },
-      }),
-    ];
+    const tasks = [];
+
+    // Managers make the packing changes themselves, so only tell them how the
+    // order ended.
+    if (lowerStatus === 'completed' || lowerStatus === 'cancelled') {
+      const outcome = lowerStatus === 'completed' ? 'delivered' : 'cancelled';
+      tasks.push(
+        sendToRoles(adminRoles, {
+          notification: {
+            title: `Order ${outcome}`,
+            body: `The order for ${text(after.customerName, 'a customer')} was ${outcome}.`,
+          },
+          data: {
+            type: 'order_status_changed',
+            orderId,
+            previousStatus,
+            status,
+          },
+        }),
+      );
+    }
 
     if (after.userId) {
       tasks.push(

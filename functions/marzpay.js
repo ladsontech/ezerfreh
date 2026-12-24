@@ -105,6 +105,8 @@ function parseCollection(response) {
     uuid: UUID_PATTERN.test(transaction.uuid) ? transaction.uuid : null,
     reference: transaction.reference ?? null,
     status: normalizeStatus(transaction.status),
+    rawStatus: transaction.status ?? null,
+    provider: data.collection?.provider ?? null,
     amount: amount === undefined || amount === null ? null : Number(amount),
     sandbox,
   };

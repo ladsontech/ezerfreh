@@ -103,12 +103,17 @@ function createPayments({ db, client, callbackUrl, onReview }) {
         );
       }
       // Timeout or 5xx: the prompt may still have reached the customer, so the
-      // payment stays pending and the webhook decides.
+      // payment stays pending and the webhook decides. `problem` lets the app
+      // say what is going on instead of waiting silently.
+      await ref.update({ problem: 'no-response' });
       return summary(await ref.get());
     }
 
+    // Everything needed to see why a customer got no prompt, minus their number.
+    logger.info('MarzPay accepted collection', { paymentId, ...collection });
     await ref.update({
       marzpayUuid: collection.uuid,
+      ...(collection.sandbox ? { problem: 'sandbox' } : {}),
       sandbox: collection.sandbox,
       updatedAt: FieldValue.serverTimestamp(),
     });
@@ -229,7 +234,15 @@ function createPayments({ db, client, callbackUrl, onReview }) {
       logger.error('MarzPay reference mismatch', { paymentId, uuid });
       return;
     }
-    if (collection.status === 'pending') return;
+    if (collection.status === 'pending') {
+      logger.info('MarzPay still pending', {
+        paymentId,
+        rawStatus: collection.rawStatus,
+        provider: collection.provider,
+        sandbox: collection.sandbox,
+      });
+      return;
+    }
     if (
       collection.status === 'completed' &&
       collection.amount !== null &&

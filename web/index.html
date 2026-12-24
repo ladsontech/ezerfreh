@@ -33,13 +33,24 @@
 
   <!-- Warm up connections to external origins used at runtime so the first
        map/font/API request doesn't pay the full DNS+TLS handshake cost. -->
-  <link rel="preconnect" href="https://maps.googleapis.com">
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link rel="preconnect" href="https://firestore.googleapis.com">
 
+  <!-- The product list, fetched while the app downloads. Must match _catalogUrl
+       in product_repository.dart exactly. -->
+  <link rel="preload" as="fetch" crossorigin="anonymous" href="https://firestore.googleapis.com/v1/projects/ezerfresh-f87af/databases/(default)/documents/products?pageSize=300&amp;orderBy=createdAt%20desc">
+
+  <!-- Fetch the Firebase SDK while the app downloads instead of after it. The
+       version must match supportedFirebaseJsSdkVersion in firebase_core_web. -->
+  <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/12.19.0/firebase-app.js">
+  <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/12.19.0/firebase-auth.js">
+  <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js">
+  <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/12.19.0/firebase-functions.js">
+  <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/12.19.0/firebase-messaging.js">
+  <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/12.19.0/firebase-storage.js">
+
   <title>Ezer Fresh</title>
   <link rel="manifest" href="manifest.json">
-  <script src="https://maps.googleapis.com/maps/api/js?key=AIzaSyDc_fnt5-ONpX32mhCHK0nIGE0aNCADVVI" defer></script>
 
   <style>
     /* Lightweight branded splash shown while the Flutter engine boots, so
@@ -101,6 +112,12 @@
     // is rendered, regardless of renderer — reliable point to hide the
     // splash without guessing at a timeout.
     window.addEventListener('flutter-first-frame', function () {
+      // Google Maps is only needed to pick a delivery location, so it waits
+      // until the shop is on screen.
+      var maps = document.createElement('script');
+      maps.src = 'https://maps.googleapis.com/maps/api/js?key=AIzaSyDc_fnt5-ONpX32mhCHK0nIGE0aNCADVVI';
+      document.head.appendChild(maps);
+
       var loader = document.getElementById('app-loading');
       if (!loader) return;
       loader.classList.add('app-loaded');

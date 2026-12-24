@@ -1,177 +1,119 @@
 import 'package:ezer_fresh/src/core/providers/providers.dart';
-import 'package:ezer_fresh/src/presentation/widgets/location_picker.dart';
-import 'package:go_router/go_router.dart';
+import 'package:ezer_fresh/src/presentation/widgets/profile_editing.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:google_fonts/google_fonts.dart';
-import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:go_router/go_router.dart';
 
+const _green = Color(0xFF2E7D32);
+
+/// Asks a new person for their name, phone and (optionally) address.
 class CreateProfileScreen extends ConsumerStatefulWidget {
   const CreateProfileScreen({super.key});
 
   @override
-  ConsumerState<CreateProfileScreen> createState() => _CreateProfileScreenState();
+  ConsumerState<CreateProfileScreen> createState() =>
+      _CreateProfileScreenState();
 }
 
 class _CreateProfileScreenState extends ConsumerState<CreateProfileScreen> {
+  final _formKey = GlobalKey<FormState>();
   final _nameController = TextEditingController();
-  final _contactController = TextEditingController();
-  final _addressController = TextEditingController();
-  final _apartmentSuiteController = TextEditingController();
-  
-  bool _isLoading = true;
-  bool _isSaving = false;
-  double? _latitude;
-  double? _longitude;
+  final _phoneController = TextEditingController();
+  Map<String, dynamic> _location = {};
+
+  bool _loading = true;
+  bool _loadFailed = false;
+  bool _saving = false;
 
   @override
   void initState() {
     super.initState();
-    // Load existing profile data after the first frame
-    WidgetsBinding.instance.addPostFrameCallback((_) => _loadProfileData());
-  }
-
-  Future<void> _loadProfileData() async {
-    final user = ref.read(authServiceProvider).currentUser;
-    if (user == null) {
-      if (mounted) setState(() => _isLoading = false);
-      return;
-    }
-
-    try {
-      final firestoreService = ref.read(firestoreServiceProvider);
-      final doc = await firestoreService.getUserProfileDoc(user.uid);
-      
-      if (doc.exists && doc.data() != null) {
-        final data = doc.data() as Map<String, dynamic>;
-        _nameController.text = data['name'] ?? '';
-        _contactController.text = data['contact'] ?? '';
-        _addressController.text = data['address'] ?? '';
-        _apartmentSuiteController.text = data['apartmentSuite'] ?? '';
-        _latitude = (data['latitude'] as num?)?.toDouble();
-        _longitude = (data['longitude'] as num?)?.toDouble();
-      } else {
-        // Pre-fill name and email from auth if available
-        _nameController.text = user.displayName ?? '';
-      }
-    } catch (e) {
-      debugPrint('Error loading profile: $e');
-    }
-
-    if (mounted) setState(() => _isLoading = false);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
   }
 
   @override
   void dispose() {
     _nameController.dispose();
-    _contactController.dispose();
-    _addressController.dispose();
-    _apartmentSuiteController.dispose();
+    _phoneController.dispose();
     super.dispose();
   }
 
-  void _openLocationPicker() {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (context) => Padding(
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.of(context).viewInsets.bottom,
-        ),
-        child: Container(
-          height: MediaQuery.sizeOf(context).height * 0.85,
-          decoration: const BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.only(
-              topLeft: Radius.circular(25),
-              topRight: Radius.circular(25),
-            ),
-          ),
-          child: LocationPicker(
-            initialAddress: _addressController.text.isNotEmpty ? _addressController.text : null,
-            initialLatLng: (_latitude != null && _longitude != null)
-                ? LatLng(_latitude!, _longitude!)
-                : null,
-            initialApartmentSuite: _apartmentSuiteController.text.isNotEmpty
-                ? _apartmentSuiteController.text
-                : null,
-            onLocationSelected: (latLng, address, apartmentSuite) {
-              setState(() {
-                _addressController.text = address;
-                _apartmentSuiteController.text = apartmentSuite;
-                _latitude = latLng.latitude;
-                _longitude = latLng.longitude;
-              });
-              Navigator.pop(context);
-            },
-          ),
-        ),
-      ),
-    );
-  }
-
-  Future<void> _saveProfile() async {
+  Future<void> _load() async {
     final user = ref.read(authServiceProvider).currentUser;
-    if (user == null) return;
-
-    final name = _nameController.text.trim();
-    if (name.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please enter your name.')),
-      );
+    if (user == null) {
+      if (mounted) setState(() => _loading = false);
       return;
     }
-
-    setState(() => _isSaving = true);
-
+    if (_loadFailed) {
+      setState(() {
+        _loading = true;
+        _loadFailed = false;
+      });
+    }
     try {
-      await ref.read(firestoreServiceProvider).setUserProfile(user.uid, {
-        'name': name,
-        'contact': _contactController.text.trim(),
-        'address': _addressController.text.trim(),
-        'apartmentSuite': _apartmentSuiteController.text.trim(),
-        'latitude': _latitude,
-        'longitude': _longitude,
-        'email': user.email ?? '',
+      final doc = await ref
+          .read(firestoreServiceProvider)
+          .getUserProfileDoc(user.uid);
+      if (!mounted) return;
+      final data = doc.data() as Map<String, dynamic>? ?? {};
+      final name = (data['name'] as String?)?.trim() ?? '';
+      // Sign-up by phone or Google fills in these stand-ins; ask for the real
+      // name instead of keeping them.
+      final isStandIn = name == 'Customer' || name == 'Google User';
+      _nameController.text = name.isEmpty || isStandIn
+          ? user.displayName ?? ''
+          : name;
+      _phoneController.text =
+          (data['contact'] as String?) ?? user.phoneNumber ?? '';
+      _location = {
+        for (final key in [
+          'address',
+          'apartmentSuite',
+          'latitude',
+          'longitude',
+        ])
+          if (data[key] != null) key: data[key],
+      };
+    } catch (error) {
+      debugPrint('Error loading profile: $error');
+      // Never show an empty form here: saving it would erase their details.
+      _loadFailed = true;
+    }
+    if (mounted) setState(() => _loading = false);
+  }
+
+  Future<void> _save() async {
+    final user = ref.read(authServiceProvider).currentUser;
+    if (user == null || !_formKey.currentState!.validate()) return;
+
+    setState(() => _saving = true);
+    try {
+      await ref.read(firestoreServiceProvider).updateUserProfile(user.uid, {
+        'name': _nameController.text.trim(),
+        'contact': _phoneController.text.trim(),
+        ..._location,
+        if (user.email case final email?) 'email': email,
         'isProfileComplete': true,
       });
-
       if (!mounted) return;
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: const Text('Profile saved successfully!'),
-          backgroundColor: const Color(0xFF2E7D32),
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-        ),
-      );
-
-      if (mounted) {
-        if (context.canPop()) {
-          context.pop();
-        } else {
-          final role = ref.read(userRoleProvider).value ?? 'customer';
-          if (role == 'admin') {
-            context.go('/admin');
-          } else if (role == 'rider') {
-            context.go('/rider');
-          } else {
-            context.go('/home');
-          }
-        }
+      if (context.canPop()) {
+        context.pop();
+      } else {
+        context.go(switch (ref.read(userRoleProvider).value) {
+          'admin' => '/admin',
+          'rider' => '/rider',
+          _ => '/home',
+        });
       }
-    } catch (e) {
+    } catch (error) {
+      debugPrint('Error saving profile: $error');
       if (!mounted) return;
+      setState(() => _saving = false);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Failed to save profile: $e'),
-          backgroundColor: Colors.red,
+        const SnackBar(
+          content: Text('That did not save. Check your internet and try again.'),
         ),
       );
-    } finally {
-      if (mounted) setState(() => _isSaving = false);
     }
   }
 
@@ -180,106 +122,133 @@ class _CreateProfileScreenState extends ConsumerState<CreateProfileScreen> {
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAF8),
       appBar: AppBar(
-        title: Text('Setup Profile', style: GoogleFonts.lato(fontWeight: FontWeight.w800)),
+        title: const Text('Your details'),
         backgroundColor: Colors.white,
-        elevation: 0,
-        centerTitle: true,
       ),
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator(color: Color(0xFF2E7D32)))
-          : SingleChildScrollView(
-              padding: const EdgeInsets.all(24.0),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator(color: _green))
+          : _loadFailed
+          ? Center(
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  _buildTextField(
-                    controller: _nameController,
-                    label: 'Full Name',
-                    hint: 'Enter your name',
-                    icon: Icons.person_outline,
-                  ),
-                  const SizedBox(height: 16),
-                  _buildTextField(
-                    controller: _contactController,
-                    label: 'Contact Number (Required for delivery)',
-                    hint: '+256 000 000 000',
-                    icon: Icons.phone_outlined,
-                    keyboardType: TextInputType.phone,
-                  ),
-                  const SizedBox(height: 16),
-                  _buildTextField(
-                    controller: _addressController,
-                    label: 'Delivery Address',
-                    hint: 'Search address or use current location',
-                    icon: Icons.location_on_outlined,
-                    readOnly: true,
-                    onTap: _openLocationPicker,
-                    suffix: const Icon(Icons.map_outlined, color: Color(0xFF2E7D32)),
-                  ),
-                  const SizedBox(height: 16),
-                  _buildTextField(
-                    controller: _apartmentSuiteController,
-                    label: 'Apartment, Suite, Plot, or Floor (Optional)',
-                    hint: 'e.g., Apt 3B, Plot 14, or directions',
-                    icon: Icons.apartment_outlined,
-                  ),
-                  const SizedBox(height: 32),
-                  ElevatedButton(
-                    onPressed: _isSaving ? null : _saveProfile,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF2E7D32),
-                      foregroundColor: Colors.white,
-                      disabledBackgroundColor: const Color(0xFF2E7D32).withValues(alpha: 0.5),
-                      padding: const EdgeInsets.symmetric(vertical: 16),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
-                      elevation: 0,
-                    ),
-                    child: _isSaving
-                        ? const SizedBox(
-                            height: 20,
-                            width: 20,
-                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                          )
-                        : Text('Save Profile', style: GoogleFonts.lato(fontSize: 16, fontWeight: FontWeight.bold)),
+                  const Text('Your details could not load.'),
+                  const SizedBox(height: 12),
+                  FilledButton(
+                    onPressed: _load,
+                    style: FilledButton.styleFrom(backgroundColor: _green),
+                    child: const Text('Try again'),
                   ),
                 ],
               ),
-            ),
+            )
+          : _buildForm(),
     );
   }
 
-  Widget _buildTextField({
-    required TextEditingController controller,
-    required String label,
-    required String hint,
-    required IconData icon,
-    bool readOnly = false,
-    VoidCallback? onTap,
-    Widget? suffix,
-    TextInputType? keyboardType,
-  }) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label, style: GoogleFonts.lato(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.grey[700])),
-        const SizedBox(height: 8),
-        TextField(
-          controller: controller,
-          readOnly: readOnly,
-          onTap: onTap,
-          keyboardType: keyboardType,
-          style: GoogleFonts.lato(fontSize: 15, fontWeight: FontWeight.w600),
-          decoration: InputDecoration(
-            hintText: hint,
-            prefixIcon: Icon(icon, size: 20),
-            suffixIcon: suffix,
-            filled: true,
-            fillColor: Colors.white,
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
-            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+  Widget _buildForm() {
+    final address = (_location['address'] as String?)?.trim() ?? '';
+    return Form(
+      key: _formKey,
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 520),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _label('Your name'),
+                TextFormField(
+                  controller: _nameController,
+                  textCapitalization: TextCapitalization.words,
+                  autofillHints: const [AutofillHints.name],
+                  validator: validateName,
+                  decoration: _decoration('For example: Sarah Nakato'),
+                ),
+                _label('Your phone number'),
+                TextFormField(
+                  controller: _phoneController,
+                  keyboardType: TextInputType.phone,
+                  autofillHints: const [AutofillHints.telephoneNumber],
+                  validator: validatePhone,
+                  decoration: _decoration('0772123456').copyWith(
+                    helperText: 'So the rider can call you about a delivery.',
+                    helperMaxLines: 2,
+                  ),
+                ),
+                _label('Delivery address (you can add it later)'),
+                OutlinedButton.icon(
+                  onPressed: _saving
+                      ? null
+                      : () async {
+                          final picked = await askForAddress(
+                            context,
+                            _location,
+                          );
+                          if (picked != null && mounted) {
+                            setState(() => _location = picked);
+                          }
+                        },
+                  icon: const Icon(Icons.location_on_outlined),
+                  label: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      address.isEmpty ? 'Choose on the map' : address,
+                    ),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: _green,
+                    backgroundColor: Colors.white,
+                    side: const BorderSide(color: Color(0xFFD5DDD5)),
+                    padding: const EdgeInsets.all(16),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 28),
+                FilledButton(
+                  onPressed: _saving ? null : _save,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: _green,
+                    minimumSize: const Size(0, 52),
+                    textStyle: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  child: Text(_saving ? 'Saving...' : 'Save'),
+                ),
+              ],
+            ),
           ),
         ),
-      ],
+      ),
     );
   }
+
+  Widget _label(String text) => Padding(
+    padding: const EdgeInsets.only(top: 18, bottom: 8),
+    child: Text(
+      text,
+      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+    ),
+  );
+
+  InputDecoration _decoration(String hint) => InputDecoration(
+    hintText: hint,
+    hintStyle: const TextStyle(color: Colors.black38),
+    filled: true,
+    fillColor: Colors.white,
+    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+    enabledBorder: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(12),
+      borderSide: const BorderSide(color: Color(0xFFD5DDD5)),
+    ),
+  );
 }

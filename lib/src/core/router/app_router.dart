@@ -211,8 +211,8 @@ final appRouterProvider = Provider<GoRouter>((ref) {
               GoRoute(
                 path: '/admin',
                 builder: (context, state) => const EzerHeaderScaffold(
-                  title: 'Overview',
-                  subtitle: 'Shop health and quick stats',
+                  title: 'Home',
+                  subtitle: 'Your shop today',
                   body: AdminOverviewTab(),
                 ),
               ),
@@ -224,7 +224,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
                 path: '/admin/orders',
                 builder: (context, state) => const EzerHeaderScaffold(
                   title: 'Orders',
-                  subtitle: 'Process orders and assign riders',
+                  subtitle: 'Pack them and send them out',
                   body: AdminOrdersScreen(),
                 ),
               ),
@@ -235,9 +235,9 @@ final appRouterProvider = Provider<GoRouter>((ref) {
               GoRoute(
                 path: '/admin/products',
                 builder: (context, state) => const EzerHeaderScaffold(
-                  title: 'Inventory',
-                  subtitle: 'Manage and update products',
-                  body: AdminProductsListScreen(isTab: true),
+                  title: 'Products',
+                  subtitle: 'What customers can buy',
+                  body: AdminProductsListScreen(),
                 ),
               ),
             ],
@@ -247,8 +247,8 @@ final appRouterProvider = Provider<GoRouter>((ref) {
               GoRoute(
                 path: '/admin/users',
                 builder: (context, state) => const EzerHeaderScaffold(
-                  title: 'Users',
-                  subtitle: 'Sign-ups, newest first',
+                  title: 'People',
+                  subtitle: 'Customers, riders and managers',
                   body: AdminUsersScreen(),
                 ),
               ),
@@ -259,8 +259,8 @@ final appRouterProvider = Provider<GoRouter>((ref) {
               GoRoute(
                 path: '/admin/profile',
                 builder: (context, state) => const EzerHeaderScaffold(
-                  title: 'Admin Profile',
-                  subtitle: 'Global shop preferences',
+                  title: 'My account',
+                  subtitle: 'Your own details',
                   body: ProfileScreen(),
                 ),
               ),

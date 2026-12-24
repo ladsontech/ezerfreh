@@ -96,9 +96,9 @@ class ScaffoldWithNestedNavigation extends ConsumerWidget {
     if (role == 'admin') {
       return const [
         _NavItem(
-          icon: Icons.grid_view_outlined,
-          selectedIcon: Icons.grid_view_rounded,
-          label: 'Dashboard',
+          icon: Icons.home_outlined,
+          selectedIcon: Icons.home,
+          label: 'Home',
         ),
         _NavItem(
           icon: Icons.receipt_long_outlined,
@@ -113,12 +113,12 @@ class ScaffoldWithNestedNavigation extends ConsumerWidget {
         _NavItem(
           icon: Icons.people_outline,
           selectedIcon: Icons.people,
-          label: 'Users',
+          label: 'People',
         ),
         _NavItem(
           icon: Icons.person_outline,
           selectedIcon: Icons.person,
-          label: 'Profile',
+          label: 'Account',
         ),
       ];
     }
@@ -391,7 +391,7 @@ class _DesktopSideRail extends ConsumerWidget {
                         ),
                       ),
                       Text(
-                        role == 'admin' ? 'Admin Portal' : (role == 'rider' ? 'Rider App' : 'Farm Direct'),
+                        role == 'admin' ? 'Shop manager' : (role == 'rider' ? 'Rider App' : 'Farm Direct'),
                         style: GoogleFonts.plusJakartaSans(
                           fontSize: 11,
                           fontWeight: FontWeight.w700,

@@ -26,12 +26,16 @@ class OrderDetailCard extends StatefulWidget {
   /// rider's "Mark Picked Up" button or an admin's status/rider pickers.
   final Widget? footer;
 
+  /// The shop manager's version: everyday wording and no delivery timeline.
+  final bool simple;
+
   const OrderDetailCard({
     super.key,
     required this.order,
     this.assignedRiderLabel,
     this.itemsExpandedByDefault = true,
     this.footer,
+    this.simple = false,
   });
 
   @override
@@ -116,9 +120,9 @@ class _OrderDetailCardState extends State<OrderDetailCard> {
                       order.displayName,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontWeight: FontWeight.w900,
-                        fontSize: 14,
+                        fontSize: widget.simple ? 16 : 14,
                       ),
                     ),
                     const SizedBox(height: 2),
@@ -135,11 +139,17 @@ class _OrderDetailCardState extends State<OrderDetailCard> {
                 ),
               ),
               const SizedBox(width: 8),
-              OrderStatusBadge(status: status, compact: true),
+              OrderStatusBadge(
+                status: status,
+                compact: true,
+                simple: widget.simple,
+              ),
             ],
           ),
-          const SizedBox(height: 12),
-          OrderDeliveryTimeline(status: status, compact: true),
+          if (!widget.simple) ...[
+            const SizedBox(height: 12),
+            OrderDeliveryTimeline(status: status, compact: true),
+          ],
 
           if (order.hasContactInfo ||
               (order.customerEmail?.isNotEmpty ?? false)) ...[
@@ -165,7 +175,8 @@ class _OrderDetailCardState extends State<OrderDetailCard> {
                 ),
               ),
             ),
-            if (order.customerEmail?.isNotEmpty ?? false) ...[
+            if (!widget.simple &&
+                (order.customerEmail?.isNotEmpty ?? false)) ...[
               const SizedBox(height: 6),
               _InfoRow(
                 icon: Icons.email_outlined,
@@ -295,13 +306,13 @@ class _OrderDetailCardState extends State<OrderDetailCard> {
                         '${item.quantity}x ${item.name}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 12.5),
+                        style: TextStyle(fontSize: widget.simple ? 14.5 : 12.5),
                       ),
                     ),
                     const SizedBox(width: 12),
                     Text(
                       'UGX ${NumberFormat('#,##0').format(item.price * item.quantity)}',
-                      style: const TextStyle(fontSize: 12.5),
+                      style: TextStyle(fontSize: widget.simple ? 14.5 : 12.5),
                     ),
                   ],
                 ),
