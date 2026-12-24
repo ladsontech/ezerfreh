@@ -73,7 +73,8 @@ service cloud.firestore {
     function isOwnProfileUpdate(userId) {
       return isSignedIn() &&
         request.auth.uid == userId &&
-        request.resource.data.role == resource.data.role;
+        request.resource.data.get('role', 'customer') ==
+          resource.data.get('role', 'customer');
     }
 
     // Users Collection

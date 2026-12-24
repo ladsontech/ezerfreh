@@ -61,7 +61,7 @@ Future<_FakeOrders> _open(
   WidgetTester tester,
   Widget screen, {
   List<OrderModel> orders = const [],
-  void Function(String, String)? onRole,
+  void Function(String, Map<String, Object>)? onUser,
   Size size = const Size(390, 1600),
   double textScale = 1,
 }) async {
@@ -77,8 +77,8 @@ Future<_FakeOrders> _open(
         adminOrdersProvider.overrideWith((ref) => Stream.value(orders)),
         allUsersProvider.overrideWith((ref) => Stream.value(_people)),
         adminProductsProvider.overrideWith((ref) => Stream.value([_product])),
-        updateUserRoleProvider.overrideWithValue(
-          (id, role) async => onRole?.call(id, role),
+        updateUserProvider.overrideWithValue(
+          (id, fields) async => onUser?.call(id, fields),
         ),
       ],
       child: MaterialApp(
@@ -155,11 +155,11 @@ void main() {
   });
 
   testWidgets('a customer can be made a rider', (tester) async {
-    final changes = <(String, String)>[];
+    final changes = <String>[];
     await _open(
       tester,
       const AdminUsersScreen(),
-      onRole: (id, role) => changes.add((id, role)),
+      onUser: (id, fields) => changes.add('$id $fields'),
     );
     await tester.tap(find.text('Sample Customer'));
     await tester.pumpAndSettle();
@@ -168,7 +168,30 @@ void main() {
     expect(changes, isEmpty);
     await tester.tap(find.text('Yes, change it'));
     await tester.pumpAndSettle();
-    expect(changes, [('c', 'rider')]);
+    expect(changes, ['c {role: rider}']);
+  });
+
+  testWidgets("a manager can add someone's phone number", (tester) async {
+    final changes = <String>[];
+    await _open(
+      tester,
+      const AdminUsersScreen(),
+      onUser: (id, fields) => changes.add('$id $fields'),
+    );
+    await tester.tap(find.text('Sample Rider'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add phone number'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField), '12');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('for example 0772123456'), findsOneWidget);
+    expect(changes, isEmpty);
+
+    await tester.enterText(find.byType(TextFormField), '0772 123 456');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(changes, ['r {contact: 0772 123 456}']);
   });
 
   testWidgets('the product form says what is missing', (tester) async {

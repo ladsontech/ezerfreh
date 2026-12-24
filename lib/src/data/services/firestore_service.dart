@@ -57,4 +57,11 @@ class FirestoreService {
         .doc(uid)
         .set(data, SetOptions(merge: true));
   }
+
+  /// Changes only the given profile fields and leaves the rest alone.
+  Future<void> updateUserProfile(String uid, Map<String, dynamic> fields) =>
+      _firestore
+          .collection('users')
+          .doc(uid)
+          .set(fields, SetOptions(merge: true));
 }

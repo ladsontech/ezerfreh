@@ -382,17 +382,17 @@ class _UploadProductScreenState extends ConsumerState<UploadProductScreen> {
     ),
   );
 
-  /// Always in the list, even when empty: adding it later would shift the
-  /// fields below and make them forget their own error messages.
-  Widget _error(String? text) => text == null
-      ? const SizedBox.shrink()
-      : Padding(
-          padding: const EdgeInsets.only(top: 8),
-          child: Text(
+  /// Always the same kind of widget, even when empty: adding it later would
+  /// make the fields around it forget their own error messages.
+  Widget _error(String? text) => Padding(
+    padding: EdgeInsets.only(top: text == null ? 0 : 8),
+    child: text == null
+        ? null
+        : Text(
             text,
             style: const TextStyle(color: Color(0xFFC62828), fontSize: 13),
           ),
-        );
+  );
 
   InputDecoration _decoration(String hint) => InputDecoration(
     hintText: hint,

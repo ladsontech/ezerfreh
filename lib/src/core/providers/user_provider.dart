@@ -19,13 +19,15 @@ final allUsersProvider = StreamProvider<List<AppUser>>((ref) {
   });
 });
 
-/// Changes what someone may do. Firestore only allows this for admins.
-final updateUserRoleProvider =
-    Provider<Future<void> Function(String userId, String role)>(
-      (ref) => (userId, role) => FirebaseFirestore.instance
-          .collection('users')
-          .doc(userId)
-          .update({'role': role}),
+/// Changes fields on someone's account: what they may do (`role`), or their
+/// `name` and `contact`. Firestore only allows this for admins.
+final updateUserProvider =
+    Provider<Future<void> Function(String userId, Map<String, Object> fields)>(
+      (ref) =>
+          (userId, fields) => FirebaseFirestore.instance
+              .collection('users')
+              .doc(userId)
+              .update(fields),
     );
 
 /// Accounts without a sign-up date go last.

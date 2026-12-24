@@ -1,6 +1,7 @@
 import 'package:ezer_fresh/src/core/providers/providers.dart';
 import 'package:ezer_fresh/src/core/providers/user_provider.dart';
 import 'package:ezer_fresh/src/presentation/features/admin/widgets/admin_ui.dart';
+import 'package:ezer_fresh/src/presentation/widgets/profile_editing.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -189,9 +190,16 @@ class _PersonSheet extends ConsumerStatefulWidget {
 class _PersonSheetState extends ConsumerState<_PersonSheet> {
   bool _saving = false;
 
+  AppUser get _user =>
+      (ref.watch(allUsersProvider).value ?? [])
+          .where((user) => user.id == widget.user.id)
+          .firstOrNull ??
+      widget.user;
+
   @override
   Widget build(BuildContext context) {
-    final user = widget.user;
+    // The live record, so a new phone number shows straight away.
+    final user = _user;
     // Managers can't demote themselves and lock the shop out.
     final isMe = ref.watch(authStateProvider).value?.uid == user.id;
 
@@ -218,6 +226,27 @@ class _PersonSheetState extends ConsumerState<_PersonSheet> {
                 label: Text('Call ${user.phone}'),
               ),
             ],
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: _saving ? null : () => _changePhone(user),
+                  style: adminSecondaryButton(),
+                  icon: const Icon(Icons.phone_outlined),
+                  label: Text(
+                    user.phone.isEmpty ? 'Add phone number' : 'Change number',
+                  ),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _saving ? null : () => _changeName(user),
+                  style: adminSecondaryButton(),
+                  icon: const Icon(Icons.edit_outlined),
+                  label: const Text('Change name'),
+                ),
+              ],
+            ),
             const SizedBox(height: 20),
             Text(
               isMe
@@ -253,6 +282,31 @@ class _PersonSheetState extends ConsumerState<_PersonSheet> {
     );
   }
 
+  Future<void> _changePhone(AppUser user) async {
+    final phone = await askForPhone(context, current: user.phone);
+    if (phone != null) await _saveContact(user, {'contact': phone});
+  }
+
+  Future<void> _changeName(AppUser user) async {
+    final name = await askForName(context, current: user.name);
+    if (name != null) await _saveContact(user, {'name': name});
+  }
+
+  Future<void> _saveContact(AppUser user, Map<String, Object> fields) async {
+    if (!mounted) return;
+    setState(() => _saving = true);
+    var message = 'Saved.';
+    try {
+      await ref.read(updateUserProvider)(user.id, fields);
+    } catch (error) {
+      debugPrint('Contact change failed: $error');
+      message = 'That did not save. Check your internet and try again.';
+    }
+    if (!mounted) return;
+    setState(() => _saving = false);
+    showAdminMessage(context, message);
+  }
+
   Future<void> _changeRole(String role) async {
     final user = widget.user;
     final name = _roleNames[role]!.toLowerCase();
@@ -267,7 +321,7 @@ class _PersonSheetState extends ConsumerState<_PersonSheet> {
 
     setState(() => _saving = true);
     try {
-      await ref.read(updateUserRoleProvider)(user.id, role);
+      await ref.read(updateUserProvider)(user.id, {'role': role});
       if (!mounted) return;
       showAdminMessage(context, '${user.name} is now a $name.');
       Navigator.pop(context);
