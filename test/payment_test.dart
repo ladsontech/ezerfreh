@@ -1,7 +1,6 @@
 import 'package:ezer_fresh/src/core/providers/cart_provider.dart';
 import 'package:ezer_fresh/src/data/services/payment_service.dart';
 import 'package:ezer_fresh/src/domain/models/product_model.dart';
-import 'package:ezer_fresh/src/presentation/features/cart/widgets/mobile_money_sheet.dart';
 import 'package:ezer_fresh/src/presentation/features/cart/widgets/payment_status_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -57,20 +56,13 @@ Future<List<T?>> _launch<T>(
 }
 
 void main() {
-  testWidgets('mobile money needs a valid number', (tester) async {
-    final results = await _launch(
-      tester,
-      (context) => showMobileMoneySheet(context, total: 6000, phone: '123'),
-    );
-    await tester.tap(find.text('Pay UGX 6,000'));
-    await tester.pumpAndSettle();
-    expect(find.text('Enter a valid MTN or Airtel number'), findsOneWidget);
-    expect(results, isEmpty);
-
-    await tester.enterText(find.byType(TextFormField), '0772 123 456');
-    await tester.tap(find.text('Pay UGX 6,000'));
-    await tester.pumpAndSettle();
-    expect(results, ['0772 123 456']);
+  test('mobile money needs a valid number', () {
+    for (final number in ['0772123456', '+256 753 000 111', '256772123456']) {
+      expect(isUgandanMobileNumber(number), isTrue, reason: number);
+    }
+    for (final number in ['', '12', '0312123456', '+254712345678']) {
+      expect(isUgandanMobileNumber(number), isFalse, reason: number);
+    }
   });
 
   testWidgets('waiting dialog closes once payment completes', (tester) async {

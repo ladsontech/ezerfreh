@@ -1,7 +1,18 @@
+import 'package:cloud_functions/cloud_functions.dart';
+import 'package:ezer_fresh/src/core/services/local_cache_service.dart';
 import 'package:flutter/foundation.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:ezer_fresh/src/core/services/notification_service.dart';
 import 'package:google_sign_in/google_sign_in.dart';
+
+class AccountDeletionException implements Exception {
+  final String message;
+
+  const AccountDeletionException(this.message);
+
+  @override
+  String toString() => message;
+}
 
 class AuthService {
   final FirebaseAuth _firebaseAuth = FirebaseAuth.instance;
@@ -90,6 +101,27 @@ class AuthService {
 
   Future<UserCredential> signInWithPhoneCredential(PhoneAuthCredential credential) async {
     return await _firebaseAuth.signInWithCredential(credential);
+  }
+
+  /// Permanently deletes the signed-in person's account on the server, then
+  /// signs out. Throws [AccountDeletionException] when nothing was deleted.
+  Future<void> deleteAccount() async {
+    final uid = currentUser?.uid;
+    if (uid == null) return;
+    try {
+      await FirebaseFunctions.instanceFor(region: 'us-central1')
+          .httpsCallable('deleteAccount')
+          .call<Object?>();
+    } on FirebaseFunctionsException catch (error) {
+      debugPrint('Account deletion failed: $error');
+      throw AccountDeletionException(
+        error.code == 'failed-precondition' && error.message != null
+            ? error.message!
+            : 'Your account was not deleted. Check your internet and try again.',
+      );
+    }
+    await LocalCacheService().remove('user_profile_$uid');
+    await signOut();
   }
 
   Future<void> signOut() async {

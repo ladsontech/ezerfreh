@@ -317,7 +317,7 @@ class _CustomerOrderCard extends StatelessWidget {
           const Divider(height: 16),
           Row(
             children: [
-              Text('Total · ${order.paymentLabel}',
+              Text('Total · ${order.customerPaymentLabel}',
                   style: TextStyle(color: Colors.grey[600], fontSize: 13)),
               const Spacer(),
               Text(

@@ -19,6 +19,10 @@ class Product {
     required this.description,
   });
 
+  /// "per" text such as "/ kg". Units are stored both with and without the
+  /// slash, so screens show this instead of [unit].
+  String get perUnit => '/ ${unit.replaceFirst(RegExp(r'^[/\s]+'), '')}';
+
   Map<String, dynamic> toMap() {
     return {
       'id': id,

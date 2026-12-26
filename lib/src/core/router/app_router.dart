@@ -3,6 +3,7 @@ import 'package:ezer_fresh/src/core/router/navigation_keys.dart';
 import 'package:ezer_fresh/src/domain/models/category_model.dart';
 import 'package:ezer_fresh/src/presentation/features/auth/views/login_screen.dart';
 import 'package:ezer_fresh/src/presentation/features/cart/views/cart_screen.dart';
+import 'package:ezer_fresh/src/presentation/features/cart/views/checkout_screen.dart';
 import 'package:ezer_fresh/src/presentation/features/home/views/home_screen.dart';
 import 'package:ezer_fresh/src/presentation/features/orders/views/orders_screen.dart';
 import 'package:ezer_fresh/src/presentation/features/products/views/product_list_screen.dart';
@@ -195,6 +196,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/create-profile',
         builder: (context, state) => const CreateProfileScreen(),
+      ),
+      GoRoute(
+        path: '/checkout',
+        builder: (context, state) => const CheckoutScreen(),
       ),
       GoRoute(
         path: '/onboarding',

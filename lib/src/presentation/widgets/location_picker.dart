@@ -1,29 +1,85 @@
 import 'dart:async';
 
 import 'package:ezer_fresh/src/core/services/location_service.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:geolocator/geolocator.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:uuid/uuid.dart';
 
+const _green = Color(0xFF2E7D32);
+const _kampala = LatLng(0.3476, 32.5825);
+
+/// A delivery spot, stored under the same keys in profiles and orders.
+class DeliveryPlace {
+  final String address;
+
+  /// Directions such as a gate colour or a flat number.
+  final String details;
+  final double latitude;
+  final double longitude;
+
+  const DeliveryPlace({
+    required this.address,
+    required this.details,
+    required this.latitude,
+    required this.longitude,
+  });
+
+  /// Null unless [data] holds an address with a position on the map.
+  static DeliveryPlace? fromMap(Map<String, dynamic>? data) {
+    final address = LocationService.tidyAddress(
+      (data?['address'] as String?) ?? '',
+    );
+    final latitude = data?['latitude'] as num?;
+    final longitude = data?['longitude'] as num?;
+    if (address.isEmpty || latitude == null || longitude == null) return null;
+    return DeliveryPlace(
+      address: address,
+      details: (data?['apartmentSuite'] as String?)?.trim() ?? '',
+      latitude: latitude.toDouble(),
+      longitude: longitude.toDouble(),
+    );
+  }
+
+  Map<String, dynamic> toMap() => {
+    'address': address,
+    'apartmentSuite': details,
+    'latitude': latitude,
+    'longitude': longitude,
+  };
+}
+
+/// Opens the place chooser. Returns null when closed without choosing.
+Future<DeliveryPlace?> pickDeliveryPlace(
+  BuildContext context, {
+  DeliveryPlace? current,
+}) => showModalBottomSheet<DeliveryPlace>(
+  context: context,
+  isScrollControlled: true,
+  useSafeArea: true,
+  // Dragging has to move the map, not close the sheet.
+  enableDrag: false,
+  clipBehavior: Clip.antiAlias,
+  backgroundColor: Colors.white,
+  constraints: const BoxConstraints(maxWidth: 640),
+  builder: (_) => LocationPicker(current: current),
+);
+
+/// Two small steps: find the place (current location, search or the map), then
+/// check the pin and add directions for the rider.
 class LocationPicker extends StatefulWidget {
-  final Function(LatLng, String, String) onLocationSelected;
-  final String? initialAddress;
-  final LatLng? initialLatLng;
-  final String? initialApartmentSuite;
-  final bool useCurrentLocationByDefault;
-  final bool preferCurrentLocation;
-  final String confirmButtonLabel;
+  final DeliveryPlace? current;
+  final LocationService? service;
+
+  /// Off in widget tests, which have no Google map.
+  final bool showMap;
 
   const LocationPicker({
     super.key,
-    required this.onLocationSelected,
-    this.initialAddress,
-    this.initialLatLng,
-    this.initialApartmentSuite,
-    this.useCurrentLocationByDefault = true,
-    this.preferCurrentLocation = false,
-    this.confirmButtonLabel = 'Confirm Location',
+    this.current,
+    @visibleForTesting this.service,
+    @visibleForTesting this.showMap = true,
   });
 
   @override
@@ -31,321 +87,337 @@ class LocationPicker extends StatefulWidget {
 }
 
 class _LocationPickerState extends State<LocationPicker> {
-  static const LatLng _defaultLocation = LatLng(0.3476, 32.5825);
+  late final _service = widget.service ?? LocationService();
+  final _search = TextEditingController();
+  late final _details = TextEditingController(text: widget.current?.details);
 
-  LatLng? _selectedLocation;
-  LatLng? _searchBiasLocation;
-  String _address = 'Search for home, office, or landmark';
-  GoogleMapController? _mapController;
-  final LocationService _locationService = LocationService();
-  final TextEditingController _searchController = TextEditingController();
-  final TextEditingController _apartmentSuiteController =
-      TextEditingController();
-
-  final String _placesSessionToken = DateTime.now().microsecondsSinceEpoch
-      .toString();
-  Timer? _searchDebounce;
-  int _searchRequestId = 0;
+  // Google bills a search and the pick that ends it as one session.
+  String _session = const Uuid().v4();
+  Timer? _debounce;
+  int _searchId = 0;
   List<PlaceSuggestion> _suggestions = const [];
-  String? _searchError;
-  bool _isSearching = false;
-  bool _isLocating = false;
-  bool _isConfirming = false;
-  bool _canShowUserLocation = false;
-  bool _searchEditedByUser = false;
+  bool _searching = false;
+  bool _locating = false;
+  bool _opening = false;
+  String? _message;
 
-  @override
-  void initState() {
-    super.initState();
-    final hasInitialLatLng = widget.initialLatLng != null;
-    if (widget.initialApartmentSuite != null) {
-      _apartmentSuiteController.text = widget.initialApartmentSuite!;
-    }
-    if (widget.initialAddress != null && widget.initialAddress!.isNotEmpty) {
-      _address = widget.initialAddress!;
-    }
-    if (widget.initialLatLng != null) {
-      _selectedLocation = widget.initialLatLng;
-      _searchBiasLocation = widget.initialLatLng;
-    }
+  // Set once a place is found, which shows the second step.
+  LatLng? _point;
+  String? _address;
+  int _addressId = 0;
+  LatLng? _mapCentre;
 
-    if (widget.useCurrentLocationByDefault &&
-        (widget.preferCurrentLocation || !hasInitialLatLng)) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        _getCurrentUserLocation(showError: !hasInitialLatLng);
-      });
-    }
-  }
+  bool get _busy => _locating || _opening;
 
   @override
   void dispose() {
-    _searchDebounce?.cancel();
-    _mapController?.dispose();
-    _searchController.dispose();
-    _apartmentSuiteController.dispose();
+    _debounce?.cancel();
+    _search.dispose();
+    _details.dispose();
     super.dispose();
   }
 
   void _onSearchChanged(String value) {
-    _searchDebounce?.cancel();
+    _debounce?.cancel();
+    _searchId++;
     final query = value.trim();
-
     setState(() {
-      _searchEditedByUser = true;
-      _searchError = null;
-      if (_selectedLocation != null && query != _address.trim()) {
-        _selectedLocation = null;
-        _address = 'Select a suggestion or confirm typed address';
-      }
+      _message = null;
+      _searching = query.length >= 2;
+      if (query.length < 2) _suggestions = const [];
     });
-
-    if (query.length < 2) {
-      setState(() {
-        _suggestions = const [];
-        _isSearching = false;
-      });
-      return;
-    }
-
-    _searchDebounce = Timer(
-      const Duration(milliseconds: 350),
-      () => _searchPlaces(query),
-    );
-  }
-
-  Future<void> _searchPlaces(String query) async {
-    final requestId = ++_searchRequestId;
-    setState(() => _isSearching = true);
-
-    try {
-      final results = await _locationService.searchPlaces(
-        query,
-        sessionToken: _placesSessionToken,
-        latitude: _searchBiasLocation?.latitude,
-        longitude: _searchBiasLocation?.longitude,
+    if (query.length >= 2) {
+      _debounce = Timer(
+        const Duration(milliseconds: 300),
+        () => _runSearch(query),
       );
-      if (!mounted || requestId != _searchRequestId) return;
-      setState(() {
-        _suggestions = results;
-        _searchError = results.isEmpty ? 'No matching places found.' : null;
-        _isSearching = false;
-      });
-    } catch (e) {
-      debugPrint('Place search error: $e');
-      if (!mounted || requestId != _searchRequestId) return;
-      setState(() {
-        _suggestions = const [];
-        _searchError = 'Place search is unavailable. You can type the address.';
-        _isSearching = false;
-      });
     }
   }
 
-  Future<void> _selectSuggestion(PlaceSuggestion suggestion) async {
-    _searchDebounce?.cancel();
+  Future<void> _runSearch(String query) async {
+    final id = ++_searchId;
+    List<PlaceSuggestion> found = const [];
+    String? message;
+    try {
+      found = await _service.searchPlaces(
+        query,
+        sessionToken: _session,
+        latitude: widget.current?.latitude ?? _kampala.latitude,
+        longitude: widget.current?.longitude ?? _kampala.longitude,
+      );
+      if (found.isEmpty) {
+        message = 'No place found. Try a nearby road, shop or school.';
+      }
+    } catch (error) {
+      debugPrint('Place search failed: $error');
+      message = 'Search is not working right now. Choose on the map instead.';
+    }
+    if (!mounted || id != _searchId) return;
+    setState(() {
+      _suggestions = found;
+      _message = message;
+      _searching = false;
+    });
+  }
+
+  Future<void> _pickSuggestion(PlaceSuggestion suggestion) async {
+    if (_busy) return;
     FocusScope.of(context).unfocus();
     setState(() {
-      _isSearching = true;
-      _searchError = null;
+      _opening = true;
+      _message = null;
     });
-
+    PlaceDetails? place;
     try {
-      final details = await _locationService.getPlaceDetails(
+      place = await _service.getPlaceDetails(
         suggestion.placeId,
-        sessionToken: _placesSessionToken,
+        sessionToken: _session,
       );
-      if (details == null) {
-        throw Exception('Missing place coordinates.');
-      }
-
-      final location = LatLng(details.latitude, details.longitude);
-      if (!mounted) return;
-      _searchController.text = details.address;
-      setState(() {
-        _searchEditedByUser = false;
-        _selectedLocation = location;
-        _searchBiasLocation = location;
-        _address = details.address;
-        _suggestions = const [];
-        _isSearching = false;
-      });
-      _animateTo(location);
-    } catch (e) {
-      debugPrint('Place selection error: $e');
-      if (!mounted) return;
-      setState(() {
-        _searchError = 'Could not select that place. Please try another one.';
-        _isSearching = false;
-      });
+    } catch (error) {
+      debugPrint('Place lookup failed: $error');
     }
-  }
-
-  Future<void> _getCurrentUserLocation({
-    bool showError = true,
-    bool userInitiated = false,
-  }) async {
-    if (_isLocating) return;
-
+    _session = const Uuid().v4();
+    if (!mounted) return;
     setState(() {
-      _isLocating = true;
-      _searchError = null;
-    });
-
-    try {
-      final Position position = await _locationService.getCurrentLocation();
-      final location = LatLng(position.latitude, position.longitude);
-      if (!mounted) return;
-      if (!userInitiated && _searchEditedByUser) {
-        setState(() {
-          _searchBiasLocation = location;
-          _canShowUserLocation = true;
-        });
-        return;
-      }
-      setState(() {
-        _searchEditedByUser = false;
-        _selectedLocation = location;
-        _searchBiasLocation = location;
-        _canShowUserLocation = true;
-        _address = 'Getting address...';
-        _suggestions = const [];
-      });
-      _animateTo(location);
-      await _updateAddress(location);
-    } catch (e) {
-      debugPrint('Error getting location: $e');
-      if (!mounted) return;
-      if (showError) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Could not get current location. Search manually instead.',
-            ),
-          ),
+      _opening = false;
+      if (place == null) {
+        _message = 'That place did not open. Try again or pick another one.';
+      } else {
+        // The name people searched for says more than Google's street address.
+        _show(
+          LatLng(place.latitude, place.longitude),
+          LocationService.shortAddress(suggestion.description),
         );
       }
-    } finally {
-      if (mounted) setState(() => _isLocating = false);
-    }
-  }
-
-  Future<void> _updateAddress(LatLng location) async {
-    final address = await _locationService.getAddressFromLatLng(
-      location.latitude,
-      location.longitude,
-    );
-    if (!mounted) return;
-    _searchController.text = address;
-    setState(() {
-      _searchEditedByUser = false;
-      _address = address;
     });
   }
 
-  Future<void> _confirmLocation() async {
-    final typedAddress = _searchController.text.trim();
-    if (_selectedLocation != null) {
-      widget.onLocationSelected(
-        _selectedLocation!,
-        _address.trim().isNotEmpty ? _address : typedAddress,
-        _apartmentSuiteController.text.trim(),
+  Future<void> _useCurrentLocation() async {
+    if (_busy) return;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _locating = true;
+      _message = null;
+    });
+    try {
+      final position = await _service.getCurrentLocation();
+      if (!mounted) return;
+      final point = LatLng(position.latitude, position.longitude);
+      setState(() => _show(point, null));
+      unawaited(_lookUpAddress(point));
+    } catch (error) {
+      debugPrint('Current location failed: $error');
+      if (!mounted) return;
+      setState(
+        () => _message =
+            'We could not find you. Allow location for this app, or search for a place.',
+      );
+    } finally {
+      if (mounted) setState(() => _locating = false);
+    }
+  }
+
+  void _chooseOnMap() {
+    FocusScope.of(context).unfocus();
+    final current = widget.current;
+    if (current != null) {
+      setState(
+        () =>
+            _show(LatLng(current.latitude, current.longitude), current.address),
       );
       return;
     }
+    setState(() => _show(_kampala, null));
+    unawaited(_lookUpAddress(_kampala));
+  }
 
-    if (typedAddress.isEmpty || _isConfirming) return;
+  void _show(LatLng point, String? address) {
+    _addressId++;
+    _point = point;
+    _mapCentre = point;
+    _address = address;
+  }
 
-    setState(() => _isConfirming = true);
-    try {
-      final details = await _locationService.getPlaceFromAddress(typedAddress);
-      if (details == null) {
-        throw Exception('Address could not be resolved.');
-      }
-      final location = LatLng(details.latitude, details.longitude);
-      if (!mounted) return;
-      widget.onLocationSelected(
-        location,
-        details.address,
-        _apartmentSuiteController.text.trim(),
-      );
-    } catch (e) {
-      debugPrint('Manual address confirmation failed: $e');
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Please select a suggested place or enter a clearer address.',
-          ),
-        ),
-      );
-    } finally {
-      if (mounted) setState(() => _isConfirming = false);
+  void _onMapSettled() {
+    final centre = _mapCentre;
+    final point = _point;
+    if (centre == null || point == null) return;
+    // About 10 metres. Keeps the chosen name when the map only adjusts itself.
+    const tiny = 0.0001;
+    if ((centre.latitude - point.latitude).abs() < tiny &&
+        (centre.longitude - point.longitude).abs() < tiny) {
+      return;
     }
-  }
-
-  void _selectMapLocation(LatLng location) {
-    FocusScope.of(context).unfocus();
     setState(() {
-      _searchEditedByUser = false;
-      _selectedLocation = location;
-      _searchBiasLocation = location;
-      _suggestions = const [];
-      _searchError = null;
-      _address = 'Getting address...';
+      _point = centre;
+      _address = null;
     });
-    _updateAddress(location);
+    unawaited(_lookUpAddress(centre));
   }
 
-  void _animateTo(LatLng location) {
-    _mapController?.animateCamera(CameraUpdate.newLatLngZoom(location, 15));
+  Future<void> _lookUpAddress(LatLng point) async {
+    final id = ++_addressId;
+    final address = await _service.getAddressFromLatLng(
+      point.latitude,
+      point.longitude,
+    );
+    if (!mounted || id != _addressId) return;
+    setState(() => _address = address);
+  }
+
+  void _confirm() {
+    Navigator.of(context).pop(
+      DeliveryPlace(
+        address: _address!,
+        details: _details.text.trim(),
+        latitude: _point!.latitude,
+        longitude: _point!.longitude,
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final canConfirm =
-        _selectedLocation != null ||
-        _searchController.text.trim().isNotEmpty && !_isConfirming;
-
-    return Column(
-      children: [
-        Expanded(
-          child: Stack(
+    final checking = _point != null;
+    return PopScope(
+      canPop: !checking,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) setState(() => _point = null);
+      },
+      child: Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: SizedBox(
+          height: MediaQuery.sizeOf(context).height * 0.92,
+          child: Column(
             children: [
-              GoogleMap(
-                initialCameraPosition: CameraPosition(
-                  target: _selectedLocation ?? _defaultLocation,
-                  zoom: _selectedLocation != null ? 15 : 12,
-                ),
-                onMapCreated: (controller) {
-                  _mapController = controller;
-                  if (_selectedLocation != null) {
-                    _animateTo(_selectedLocation!);
-                  }
-                },
-                onTap: _selectMapLocation,
-                markers: _selectedLocation != null
-                    ? {
-                        Marker(
-                          markerId: const MarkerId('selected-location'),
-                          position: _selectedLocation!,
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 8, 16, 0),
+                child: Row(
+                  children: [
+                    IconButton(
+                      tooltip: checking ? 'Back' : 'Close',
+                      onPressed: checking
+                          ? () => setState(() => _point = null)
+                          : () => Navigator.of(context).pop(),
+                      icon: Icon(checking ? Icons.arrow_back : Icons.close),
+                    ),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: Text(
+                        checking ? 'Is this the right place?' : 'Deliver to',
+                        style: const TextStyle(
+                          fontSize: 19,
+                          fontWeight: FontWeight.w800,
                         ),
-                      }
-                    : {},
-                myLocationEnabled: _canShowUserLocation,
-                myLocationButtonEnabled: false,
+                      ),
+                    ),
+                  ],
+                ),
               ),
-              Positioned(
-                top: 12,
-                left: 16,
-                right: 16,
-                child: SafeArea(bottom: false, child: _buildSearchPanel()),
+              Expanded(child: checking ? _buildCheck() : _buildFind()),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFind() {
+    final typing = _search.text.trim().length >= 2;
+    final current = widget.current;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+          child: TextField(
+            controller: _search,
+            onChanged: _onSearchChanged,
+            textInputAction: TextInputAction.search,
+            style: const TextStyle(fontSize: 16),
+            decoration: InputDecoration(
+              hintText: 'Search a place, road or building',
+              prefixIcon: const Icon(Icons.search),
+              suffixIcon: _search.text.isEmpty
+                  ? null
+                  : IconButton(
+                      tooltip: 'Clear',
+                      icon: const Icon(Icons.close),
+                      onPressed: () {
+                        _search.clear();
+                        _onSearchChanged('');
+                      },
+                    ),
+              filled: true,
+              fillColor: const Color(0xFFF1F4F1),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: BorderSide.none,
               ),
-              Positioned(
-                bottom: 20,
-                left: 20,
-                right: 20,
-                child: _buildConfirmationPanel(canConfirm),
+            ),
+          ),
+        ),
+        SizedBox(
+          height: 3,
+          child: _searching || _opening
+              ? const LinearProgressIndicator(color: _green)
+              : null,
+        ),
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.only(bottom: 24),
+            children: [
+              if (_message case final message?)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+                  child: Text(message, style: const TextStyle(fontSize: 15)),
+                ),
+              if (typing) ...[
+                for (final suggestion in _suggestions)
+                  _PlaceRow(
+                    icon: Icons.location_on_outlined,
+                    title: suggestion.mainText,
+                    subtitle: LocationService.shortAddress(
+                      suggestion.secondaryText,
+                    ),
+                    onTap: _busy ? null : () => _pickSuggestion(suggestion),
+                  ),
+                if (_suggestions.isNotEmpty)
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(20, 8, 20, 8),
+                    child: Text(
+                      'Powered by Google',
+                      style: TextStyle(fontSize: 12, color: Colors.black54),
+                    ),
+                  ),
+              ] else ...[
+                _PlaceRow(
+                  icon: Icons.my_location,
+                  title: _locating
+                      ? 'Finding you...'
+                      : 'Use my current location',
+                  loading: _locating,
+                  highlight: true,
+                  onTap: _busy ? null : _useCurrentLocation,
+                ),
+                if (current != null)
+                  _PlaceRow(
+                    icon: Icons.history,
+                    title: current.address,
+                    subtitle: current.details.isEmpty
+                        ? 'Your saved address'
+                        : current.details,
+                    onTap: _busy
+                        ? null
+                        : () => Navigator.of(context).pop(current),
+                  ),
+              ],
+              _PlaceRow(
+                icon: Icons.map_outlined,
+                title: 'Choose on the map',
+                onTap: _busy ? null : _chooseOnMap,
               ),
             ],
           ),
@@ -354,237 +426,149 @@ class _LocationPickerState extends State<LocationPicker> {
     );
   }
 
-  Widget _buildSearchPanel() {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(15),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.12),
-            blurRadius: 14,
-            offset: const Offset(0, 6),
-          ),
-        ],
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          TextField(
-            controller: _searchController,
-            onChanged: _onSearchChanged,
-            textInputAction: TextInputAction.search,
-            style: GoogleFonts.lato(fontSize: 14, fontWeight: FontWeight.w700),
-            decoration: InputDecoration(
-              hintText: 'Search home, office, or landmark',
-              hintStyle: GoogleFonts.lato(
-                fontSize: 13,
-                color: Colors.grey[500],
-              ),
-              prefixIcon: const Icon(Icons.search, size: 20),
-              suffixIcon: _isSearching
-                  ? const Padding(
-                      padding: EdgeInsets.all(14),
-                      child: SizedBox(
-                        height: 16,
-                        width: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      ),
-                    )
-                  : _searchController.text.isNotEmpty
-                  ? IconButton(
-                      icon: const Icon(Icons.close, size: 18),
-                      onPressed: () {
-                        _searchController.clear();
-                        _onSearchChanged('');
-                      },
-                    )
-                  : null,
-              filled: true,
-              fillColor: const Color(0xFFF8FAF8),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(10),
-                borderSide: BorderSide.none,
-              ),
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 12,
-                vertical: 12,
-              ),
-            ),
-          ),
-          const SizedBox(height: 10),
-          OutlinedButton.icon(
-            onPressed: _isLocating
-                ? null
-                : () => _getCurrentUserLocation(userInitiated: true),
-            icon: _isLocating
-                ? const SizedBox(
-                    height: 16,
-                    width: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.my_location, size: 18),
-            label: Text(
-              _isLocating ? 'Finding location...' : 'Use current location',
-            ),
-            style: OutlinedButton.styleFrom(
-              foregroundColor: const Color(0xFF2E7D32),
-              side: const BorderSide(color: Color(0xFF2E7D32)),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
-              ),
-            ),
-          ),
-          if (_suggestions.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 210),
-              child: ListView.separated(
-                padding: EdgeInsets.zero,
-                shrinkWrap: true,
-                itemCount: _suggestions.length,
-                separatorBuilder: (_, _) => Divider(
-                  height: 1,
-                  color: Colors.grey.withValues(alpha: 0.2),
+  Widget _buildCheck() {
+    final address = _address;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 8),
+        Expanded(
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              if (widget.showMap)
+                GoogleMap(
+                  initialCameraPosition: CameraPosition(
+                    target: _point!,
+                    zoom: 17,
+                  ),
+                  onCameraMove: (position) => _mapCentre = position.target,
+                  onCameraIdle: _onMapSettled,
+                  mapToolbarEnabled: false,
+                  myLocationButtonEnabled: false,
+                  gestureRecognizers: {
+                    Factory<OneSequenceGestureRecognizer>(
+                      EagerGestureRecognizer.new,
+                    ),
+                  },
                 ),
-                itemBuilder: (context, index) {
-                  final suggestion = _suggestions[index];
-                  return ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(
-                      Icons.location_on_outlined,
-                      color: Color(0xFF2E7D32),
-                    ),
-                    title: Text(
-                      suggestion.mainText,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: GoogleFonts.lato(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    subtitle: suggestion.secondaryText.isNotEmpty
-                        ? Text(
-                            suggestion.secondaryText,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: GoogleFonts.lato(fontSize: 12),
-                          )
-                        : null,
-                    onTap: () => _selectSuggestion(suggestion),
-                  );
-                },
+              // The pin stays put and the map moves under its tip.
+              const IgnorePointer(
+                child: Padding(
+                  padding: EdgeInsets.only(bottom: 44),
+                  child: Icon(Icons.location_on, size: 48, color: _green),
+                ),
               ),
-            ),
-          ] else if (_searchError != null) ...[
-            const SizedBox(height: 8),
-            Text(
-              _searchError!,
-              style: GoogleFonts.lato(fontSize: 12, color: Colors.red[700]),
-            ),
-          ],
-        ],
-      ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                address ?? 'Finding the address...',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 2),
+              const Text(
+                'Move the map if the pin is not on your gate.',
+                style: TextStyle(color: Colors.black54),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _details,
+                maxLength: 150,
+                textCapitalization: TextCapitalization.sentences,
+                decoration: InputDecoration(
+                  counterText: '',
+                  labelText: 'Directions for the rider (optional)',
+                  hintText: 'Blue gate, next to the pharmacy',
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              FilledButton(
+                onPressed: address == null ? null : _confirm,
+                style: FilledButton.styleFrom(
+                  backgroundColor: _green,
+                  minimumSize: const Size(0, 52),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                child: const Text(
+                  'Deliver here',
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
+}
 
-  Widget _buildConfirmationPanel(bool canConfirm) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(15),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.1),
-            blurRadius: 10,
-            offset: const Offset(0, 5),
-          ),
-        ],
+class _PlaceRow extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String? subtitle;
+  final bool loading;
+  final bool highlight;
+  final VoidCallback? onTap;
+
+  const _PlaceRow({
+    required this.icon,
+    required this.title,
+    required this.onTap,
+    this.subtitle,
+    this.loading = false,
+    this.highlight = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+      leading: CircleAvatar(
+        backgroundColor: highlight ? _green : const Color(0xFFF1F4F1),
+        child: loading
+            ? const SizedBox.square(
+                dimension: 18,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: Colors.white,
+                ),
+              )
+            : Icon(
+                icon,
+                size: 20,
+                color: highlight ? Colors.white : Colors.black87,
+              ),
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            'Delivery Address',
-            style: GoogleFonts.lato(
-              fontSize: 12,
-              color: Colors.grey[500],
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            _selectedLocation == null &&
-                    _searchController.text.trim().isNotEmpty
-                ? _searchController.text.trim()
-                : _address,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: GoogleFonts.lato(
-              fontSize: 16,
-              color: Colors.black87,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _apartmentSuiteController,
-            style: GoogleFonts.lato(fontSize: 14, fontWeight: FontWeight.w600),
-            decoration: InputDecoration(
-              labelText: 'Apartment, Suite, Plot, or Floor (Optional)',
-              labelStyle: GoogleFonts.lato(
-                fontSize: 12,
-                color: Colors.grey[600],
-              ),
-              hintText: 'e.g. Apt 3B, Plot 14, or Blue gate near shop',
-              hintStyle: GoogleFonts.lato(
-                fontSize: 12,
-                color: Colors.grey[400],
-              ),
-              prefixIcon: const Icon(Icons.apartment_outlined, size: 20),
-              filled: true,
-              fillColor: const Color(0xFFF8FAF8),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(10),
-                borderSide: BorderSide.none,
-              ),
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 12,
-                vertical: 8,
-              ),
-            ),
-          ),
-          const SizedBox(height: 16),
-          ElevatedButton(
-            onPressed: canConfirm ? _confirmLocation : null,
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF2E7D32),
-              foregroundColor: Colors.white,
-              disabledBackgroundColor: Colors.grey[300],
-              padding: const EdgeInsets.symmetric(vertical: 14),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
-              ),
-            ),
-            child: _isConfirming
-                ? const SizedBox(
-                    height: 20,
-                    width: 20,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: Colors.white,
-                    ),
-                  )
-                : Text(widget.confirmButtonLabel),
-          ),
-        ],
+      title: Text(
+        title,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontSize: 16,
+          fontWeight: FontWeight.w700,
+          color: highlight ? _green : Colors.black87,
+        ),
       ),
+      subtitle: subtitle == null || subtitle!.isEmpty
+          ? null
+          : Text(subtitle!, maxLines: 1, overflow: TextOverflow.ellipsis),
+      onTap: onTap,
     );
   }
 }

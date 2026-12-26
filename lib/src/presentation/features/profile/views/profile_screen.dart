@@ -1,5 +1,9 @@
+import 'dart:async';
+
+import 'package:ezer_fresh/src/core/services/auth_service.dart';
 import 'package:ezer_fresh/src/core/providers/providers.dart';
 import 'package:ezer_fresh/src/presentation/features/admin/widgets/admin_ui.dart';
+import 'package:ezer_fresh/src/presentation/widgets/location_picker.dart';
 import 'package:ezer_fresh/src/presentation/widgets/profile_editing.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -29,6 +33,7 @@ class ProfileScreen extends ConsumerWidget {
             email: user.email,
             onCreateProfile: () => context.push('/create-profile'),
             onSignOut: () => _signOut(context, ref),
+            onDelete: () => _deleteAccount(context, ref),
           );
         }
 
@@ -54,13 +59,16 @@ class ProfileScreen extends ConsumerWidget {
             }
           },
           onEditAddress: () async {
-            final address = await askForAddress(context, data);
-            if (address != null && context.mounted) {
-              await _save(context, ref, user.uid, address);
+            final place = await pickDeliveryPlace(
+              context,
+              current: DeliveryPlace.fromMap(data),
+            );
+            if (place != null && context.mounted) {
+              await _save(context, ref, user.uid, place.toMap());
             }
           },
           onSignOut: () => _signOut(context, ref),
-          onDelete: () => _showDeleteAccountDialog(context),
+          onDelete: () => _deleteAccount(context, ref),
         );
       },
       loading: () => const Center(child: CircularProgressIndicator()),
@@ -104,33 +112,60 @@ class ProfileScreen extends ConsumerWidget {
     if (context.mounted) context.go('/login');
   }
 
-  void _showDeleteAccountDialog(BuildContext context) {
-    showDialog(
+  Future<void> _deleteAccount(BuildContext context, WidgetRef ref) async {
+    final sure = await confirmAction(
+      context,
+      title: 'Delete your account?',
+      message:
+          'Your login, name, phone number and address will be deleted for good. '
+          'You cannot undo this.\n\n'
+          'The shop keeps a record of past sales without your details. If an '
+          'order is still on its way, the rider keeps your address until it is '
+          'delivered.',
+      confirmLabel: 'Delete for good',
+      cancelLabel: 'Keep my account',
+      dangerous: true,
+    );
+    if (!sure || !context.mounted) return;
+
+    // This page goes away while the account is being deleted, so hold on to
+    // what is needed afterwards.
+    final auth = ref.read(authServiceProvider);
+    final router = GoRouter.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final progress = DialogRoute<void>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Delete account?'),
-        content: const Text(
-          'This request is permanent and will remove your profile and account data.',
+      barrierDismissible: false,
+      builder: (_) => const PopScope(
+        canPop: false,
+        child: AlertDialog(
+          content: Row(
+            children: [
+              CircularProgressIndicator(color: adminGreen),
+              SizedBox(width: 20),
+              Expanded(child: Text('Deleting your account...')),
+            ],
+          ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: Colors.red),
-            onPressed: () {
-              Navigator.pop(context);
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('Account deletion request sent.'),
-                ),
-              );
-            },
-            child: const Text('Delete'),
-          ),
-        ],
       ),
+    );
+    unawaited(navigator.push(progress));
+
+    String message;
+    try {
+      await auth.deleteAccount();
+      message = 'Your account has been deleted.';
+    } on AccountDeletionException catch (error) {
+      message = error.message;
+    } catch (error) {
+      debugPrint('Sign-out after deletion failed: $error');
+      message = 'Something went wrong. Please log out and check again.';
+    }
+    if (progress.isActive) navigator.removeRoute(progress);
+    if (auth.currentUser == null) router.go('/home');
+    messenger.showSnackBar(
+      SnackBar(content: Text(message), duration: const Duration(seconds: 6)),
     );
   }
 }
@@ -358,11 +393,13 @@ class _MissingProfile extends StatelessWidget {
   final String? email;
   final VoidCallback onCreateProfile;
   final VoidCallback onSignOut;
+  final VoidCallback onDelete;
 
   const _MissingProfile({
     required this.email,
     required this.onCreateProfile,
     required this.onSignOut,
+    required this.onDelete,
   });
 
   @override
@@ -385,6 +422,15 @@ class _MissingProfile extends StatelessWidget {
             onPressed: onSignOut,
             icon: const Icon(Icons.logout),
             label: const Text('Sign out'),
+          ),
+        ),
+        Center(
+          child: TextButton(
+            onPressed: onDelete,
+            style: TextButton.styleFrom(
+              foregroundColor: const Color(0xFFC62828),
+            ),
+            child: const Text('Delete account'),
           ),
         ),
       ],
@@ -431,10 +477,7 @@ class _SimpleMessage extends StatelessWidget {
                 textAlign: TextAlign.center,
                 style: GoogleFonts.lato(color: Colors.grey[600]),
               ),
-              if (action != null) ...[
-                const SizedBox(height: 18),
-                action!,
-              ],
+              if (action != null) ...[const SizedBox(height: 18), action!],
             ],
           ),
         ),

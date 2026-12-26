@@ -146,7 +146,7 @@ class _ProductRow extends ConsumerWidget {
               ),
               const SizedBox(height: 3),
               Text(
-                '${formatUgx(product.price)} ${product.unit}',
+                '${formatUgx(product.price)} ${product.perUnit}',
                 style: const TextStyle(
                   fontSize: 15,
                   fontWeight: FontWeight.w700,
@@ -298,7 +298,7 @@ class _PriceDialogState extends State<_PriceDialog> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            'It costs ${formatUgx(product.price)} ${product.unit} now.',
+            'It costs ${formatUgx(product.price)} ${product.perUnit} now.',
             style: const TextStyle(fontSize: 15),
           ),
           const SizedBox(height: 14),

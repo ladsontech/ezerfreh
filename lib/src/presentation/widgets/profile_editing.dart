@@ -1,6 +1,4 @@
-import 'package:ezer_fresh/src/presentation/widgets/location_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:google_maps_flutter/google_maps_flutter.dart';
 
 const _green = Color(0xFF2E7D32);
 
@@ -143,49 +141,4 @@ class _AskDialogState extends State<_AskDialog> {
       ],
     );
   }
-}
-
-/// Opens the map to choose a delivery address, starting from the one in
-/// [profile]. Returns the profile fields to save, or null when cancelled.
-Future<Map<String, dynamic>?> askForAddress(
-  BuildContext context,
-  Map<String, dynamic> profile,
-) {
-  String? text(String key) {
-    final value = (profile[key] as String?)?.trim() ?? '';
-    return value.isEmpty ? null : value;
-  }
-
-  final latitude = (profile['latitude'] as num?)?.toDouble();
-  final longitude = (profile['longitude'] as num?)?.toDouble();
-
-  return showModalBottomSheet<Map<String, dynamic>>(
-    context: context,
-    isScrollControlled: true,
-    clipBehavior: Clip.antiAlias,
-    backgroundColor: Colors.white,
-    builder: (sheetContext) => Padding(
-      padding: EdgeInsets.only(
-        bottom: MediaQuery.viewInsetsOf(sheetContext).bottom,
-      ),
-      child: SizedBox(
-        height: MediaQuery.sizeOf(sheetContext).height * 0.88,
-        child: LocationPicker(
-          initialAddress: text('address'),
-          initialLatLng: latitude != null && longitude != null
-              ? LatLng(latitude, longitude)
-              : null,
-          initialApartmentSuite: text('apartmentSuite'),
-          confirmButtonLabel: 'Save address',
-          onLocationSelected: (latLng, address, apartmentSuite) =>
-              Navigator.pop(sheetContext, <String, dynamic>{
-                'address': address,
-                'apartmentSuite': apartmentSuite,
-                'latitude': latLng.latitude,
-                'longitude': latLng.longitude,
-              }),
-        ),
-      ),
-    ),
-  );
 }

@@ -150,7 +150,7 @@ class _ProductCardState extends ConsumerState<ProductCard> {
                                 ),
                               ),
                               Text(
-                                '/ ${product.unit}',
+                                product.perUnit,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: GoogleFonts.plusJakartaSans(

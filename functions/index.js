@@ -6,6 +6,7 @@ const logger = require('firebase-functions/logger');
 const admin = require('firebase-admin');
 const { createMarzPayClient } = require('./marzpay');
 const { createPayments } = require('./payments');
+const { createAccounts } = require('./account');
 
 admin.initializeApp();
 
@@ -64,9 +65,24 @@ exports.reconcilePayments = onSchedule(
   () => payments.reconcile(),
 );
 
+exports.placeCashOrder = onCall({ region }, (request) =>
+  payments.placeCashOrder(requireUid(request), request.data),
+);
+
+const accounts = createAccounts({ db, auth: admin.auth() });
+
+exports.deleteAccount = onCall({ region }, (request) =>
+  accounts.remove(requireUid(request)),
+);
+
+exports.forgetDeletedCustomer = onDocumentUpdated(
+  { document: 'orders/{orderId}', region, retry: true },
+  (event) => accounts.onOrderUpdated(event.params.orderId, event.data.after.data()),
+);
+
 function requireUid(request) {
   if (!request.auth) {
-    throw new HttpsError('unauthenticated', 'Please sign in to pay.');
+    throw new HttpsError('unauthenticated', 'Please sign in first.');
   }
   return request.auth.uid;
 }
@@ -99,7 +115,12 @@ exports.notifyStaffOnOrderCreated = onDocumentCreated(
     const orderId = event.params.orderId;
     const total = formatMoney(order.totalAmount);
     const status = text(order.status, 'Pending');
-    const paid = order.paymentStatus === 'paid' ? ' and paid by Mobile Money' : '';
+    const paid =
+      order.paymentStatus === 'paid'
+        ? ' and paid by Mobile Money'
+        : order.paymentMethod === 'cash_on_delivery'
+          ? ', cash on delivery'
+          : '';
     const adminBody = `A new order has been placed${total ? ` for ${total}` : ''}${paid}.`;
     const riderBody = `A new order is in the queue and is ${status.toLowerCase()}.`;
 

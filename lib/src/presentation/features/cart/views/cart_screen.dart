@@ -1,345 +1,21 @@
-import 'dart:async';
-
 import 'package:ezer_fresh/src/presentation/widgets/product_image.dart';
-import 'package:ezer_fresh/src/presentation/widgets/profile_editing.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:ezer_fresh/src/core/providers/providers.dart';
-import 'package:ezer_fresh/src/core/providers/product_provider.dart';
-import 'package:ezer_fresh/src/data/services/payment_service.dart';
-import 'package:ezer_fresh/src/presentation/features/cart/widgets/mobile_money_sheet.dart';
-import 'package:ezer_fresh/src/presentation/features/cart/widgets/payment_status_dialog.dart';
-import 'package:ezer_fresh/src/presentation/widgets/location_picker.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:intl/intl.dart';
-import 'package:uuid/uuid.dart';
-
-class _DeliveryLocation {
-  final String address;
-  final String apartmentSuite;
-  final double latitude;
-  final double longitude;
-
-  const _DeliveryLocation({
-    required this.address,
-    required this.apartmentSuite,
-    required this.latitude,
-    required this.longitude,
-  });
-}
 
 class CartScreen extends ConsumerWidget {
   const CartScreen({super.key});
-
-  Future<void> _showCompleteProfileDialog(BuildContext context) async {
-    return showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: Row(
-          children: [
-            const Icon(Icons.person_outline, color: Colors.orange, size: 28),
-            const SizedBox(width: 8),
-            Text(
-              'Profile Required',
-              style: GoogleFonts.lato(fontWeight: FontWeight.bold),
-            ),
-          ],
-        ),
-        content: const Text(
-          'Please complete your profile before checking out.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text('Cancel', style: TextStyle(color: Colors.grey[600])),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              Navigator.pop(context);
-              context.push('/create-profile?edit=true');
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF2E7D32),
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
-              ),
-            ),
-            child: const Text('Complete Profile'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<_DeliveryLocation?> _selectDeliveryLocation(
-    BuildContext context,
-    Map<String, dynamic> profileData,
-  ) async {
-    final savedAddress = (profileData['address'] as String?)?.trim() ?? '';
-    final savedApartmentSuite =
-        (profileData['apartmentSuite'] as String?)?.trim() ?? '';
-    final savedLatitude = (profileData['latitude'] as num?)?.toDouble();
-    final savedLongitude = (profileData['longitude'] as num?)?.toDouble();
-    final savedLatLng = savedLatitude != null && savedLongitude != null
-        ? LatLng(savedLatitude, savedLongitude)
-        : null;
-
-    return showModalBottomSheet<_DeliveryLocation>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (sheetContext) => Padding(
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.of(sheetContext).viewInsets.bottom,
-        ),
-        child: Container(
-          height: MediaQuery.sizeOf(sheetContext).height * 0.9,
-          decoration: const BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.only(
-              topLeft: Radius.circular(25),
-              topRight: Radius.circular(25),
-            ),
-          ),
-          child: LocationPicker(
-            initialAddress: savedAddress.isNotEmpty ? savedAddress : null,
-            initialLatLng: savedLatLng,
-            initialApartmentSuite: savedApartmentSuite.isNotEmpty
-                ? savedApartmentSuite
-                : null,
-            preferCurrentLocation: true,
-            confirmButtonLabel: 'Deliver Here',
-            onLocationSelected: (latLng, address, apartmentSuite) {
-              Navigator.of(sheetContext).pop(
-                _DeliveryLocation(
-                  address: address,
-                  apartmentSuite: apartmentSuite,
-                  latitude: latLng.latitude,
-                  longitude: latLng.longitude,
-                ),
-              );
-            },
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// Shows a blocking spinner and returns the function that closes it.
-  VoidCallback _showLoading(BuildContext context) {
-    // Keep the dialog's own context so we close exactly that route later.
-    // Popping via the screen's context pops whatever happens to sit on top
-    // of the navigator, which is how a stuck spinner can end up closing the
-    // cart screen instead of itself.
-    BuildContext? loadingContext;
-    var loadingVisible = true;
-
-    void closeLoading() {
-      if (!loadingVisible) return;
-      loadingVisible = false;
-      final dialogContext = loadingContext;
-      if (dialogContext != null && dialogContext.mounted) {
-        Navigator.of(dialogContext).pop();
-      }
-    }
-
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogContext) {
-        loadingContext = dialogContext;
-        // canPop: false so the Android back button can't dismiss the spinner
-        // behind our back — otherwise closeLoading() would later pop a route
-        // that isn't the dialog.
-        return const PopScope(
-          canPop: false,
-          child: Center(child: CircularProgressIndicator(color: Colors.green)),
-        );
-      },
-    );
-
-    return closeLoading;
-  }
-
-  /// Pays through MarzPay. The server creates the order once the money has
-  /// arrived, so nothing is written to `orders` from here.
-  Future<void> _pay(
-    BuildContext context,
-    WidgetRef ref,
-    String phone,
-    _DeliveryLocation deliveryLocation,
-    List<CartItem> cartItems,
-    double total,
-  ) async {
-    final messenger = ScaffoldMessenger.of(context);
-    final service = ref.read(paymentServiceProvider);
-    final cart = ref.read(cartProvider.notifier);
-    final paymentId = const Uuid().v4();
-
-    void showError(String message) {
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(message),
-          backgroundColor: Colors.red,
-          duration: const Duration(seconds: 6),
-        ),
-      );
-    }
-
-    final closeLoading = _showLoading(context);
-    final PaymentStatus started;
-    try {
-      started = await service.start(
-        paymentId: paymentId,
-        phone: phone,
-        quantities: {
-          for (final item in cartItems) item.product.id: item.quantity,
-        },
-        expectedTotal: total.round(),
-        delivery: {
-          'address': deliveryLocation.address,
-          'apartmentSuite': deliveryLocation.apartmentSuite,
-          'latitude': deliveryLocation.latitude,
-          'longitude': deliveryLocation.longitude,
-        },
-      );
-    } on PaymentException catch (error) {
-      if (error.priceChanged && context.mounted) {
-        try {
-          cart.refreshProducts(await refreshProductsCatalog(ref));
-        } catch (refreshError) {
-          debugPrint('Could not refresh prices: $refreshError');
-        }
-      }
-      closeLoading();
-      showError(error.message);
-      return;
-    } catch (error, stackTrace) {
-      debugPrint('ERROR STARTING PAYMENT: $error\n$stackTrace');
-      closeLoading();
-      showError('The payment could not be started. Please try again.');
-      return;
-    }
-    closeLoading();
-    if (!context.mounted) return;
-
-    final status = await showDialog<PaymentStatus>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => PaymentStatusDialog(
-        service: service,
-        paymentId: paymentId,
-        initial: started,
-      ),
-    );
-
-    switch (status) {
-      case PaymentStatus.completed:
-        cart.removePurchased(cartItems);
-        if (context.mounted) _showSuccessDialog(context);
-      case PaymentStatus.failed:
-        showError('The payment did not go through. Your cart is still here.');
-      case PaymentStatus.review:
-        cart.removePurchased(cartItems);
-        showError(
-          'We received a different amount than expected. Our team will contact you.',
-        );
-      case PaymentStatus.pending || null:
-        messenger.showSnackBar(
-          const SnackBar(
-            content: Text(
-              'If you approve the payment, your order will appear in the Orders tab. Please do not pay twice.',
-            ),
-            duration: Duration(seconds: 6),
-          ),
-        );
-        // Keep listening so a late approval still empties the cart.
-        unawaited(
-          service
-              .watch(paymentId)
-              .firstWhere((status) => status != PaymentStatus.pending)
-              .then((status) {
-                if (status == PaymentStatus.completed) {
-                  cart.removePurchased(cartItems);
-                }
-              })
-              .catchError((Object error) {
-                debugPrint('Stopped watching payment: $error');
-              }),
-        );
-    }
-  }
-
-  void _showSuccessDialog(BuildContext context) {
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(
-              Icons.check_circle_outline,
-              color: Colors.green,
-              size: 80,
-            ),
-            const SizedBox(height: 16),
-            Text(
-              'Payment Received!',
-              style: GoogleFonts.lato(
-                fontSize: 22,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              'Your fresh produce order has been sent to our shop. You can track its progress in the Orders tab.',
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 24),
-            SizedBox(
-              width: double.infinity,
-              height: 48,
-              child: ElevatedButton(
-                onPressed: () {
-                  Navigator.pop(context);
-                  context.go('/orders');
-                },
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF2E7D32),
-                  foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
-                child: const Text('Track Order'),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 
   /// The one and only "what happens when Checkout is tapped" flow, shared
   /// by both the narrow (fixed bottom bar) and wide (side summary panel)
   /// layouts below so they never drift out of sync. Guests only ever see
   /// the "Sign In Required" prompt here — at the moment they try to order,
   /// never before.
-  Future<void> _handleCheckout(
-    BuildContext context,
-    WidgetRef ref,
-    User? authUser,
-    AsyncValue<DocumentSnapshot>? profileAsync,
-    List<CartItem> cartItems,
-  ) async {
+  Future<void> _handleCheckout(BuildContext context, User? authUser) async {
     if (authUser == null) {
       showDialog(
         context: context,
@@ -385,68 +61,7 @@ class CartScreen extends ConsumerWidget {
       return;
     }
 
-    final profileData = profileAsync?.value?.data() as Map<String, dynamic>?;
-
-    if (profileData == null ||
-        profileData['name'] == null ||
-        (profileData['name'] as String).trim().isEmpty) {
-      _showCompleteProfileDialog(context);
-    } else if (profileData['contact'] == null ||
-        (profileData['contact'] as String).trim().isEmpty) {
-      // Ask for it right here and carry on with the checkout.
-      final phone = await askForPhone(
-        context,
-        message: 'The rider will call this number about your delivery.',
-      );
-      if (phone == null || !context.mounted) return;
-      try {
-        await ref.read(firestoreServiceProvider).updateUserProfile(
-          authUser.uid,
-          {'contact': phone},
-        );
-      } catch (error) {
-        debugPrint('Could not save phone number: $error');
-        if (!context.mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Your number did not save. Check your internet and try again.',
-            ),
-          ),
-        );
-        return;
-      }
-      if (!context.mounted) return;
-      await _checkOut(context, ref, {
-        ...profileData,
-        'contact': phone,
-      }, cartItems);
-    } else {
-      await _checkOut(context, ref, profileData, cartItems);
-    }
-  }
-
-  Future<void> _checkOut(
-    BuildContext context,
-    WidgetRef ref,
-    Map<String, dynamic> profileData,
-    List<CartItem> cartItems,
-  ) async {
-    final deliveryLocation = await _selectDeliveryLocation(
-      context,
-      profileData,
-    );
-    if (deliveryLocation == null || !context.mounted) return;
-
-    final total = ref.read(cartProvider.notifier).total;
-    final phone = await showMobileMoneySheet(
-      context,
-      total: total,
-      phone: (profileData['contact'] as String).trim(),
-    );
-    if (phone == null || !context.mounted) return;
-
-    await _pay(context, ref, phone, deliveryLocation, cartItems, total);
+    context.push('/checkout');
   }
 
   @override
@@ -455,9 +70,6 @@ class CartScreen extends ConsumerWidget {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final authUser = ref.watch(authStateProvider).value;
-    final profileAsync = authUser != null
-        ? ref.watch(userProfileProvider(authUser.uid))
-        : null;
     final total = ref.read(cartProvider.notifier).total;
     final itemCount = cartItems.fold<int>(
       0,
@@ -517,13 +129,7 @@ class CartScreen extends ConsumerWidget {
                       ),
                       _CheckoutBar(
                         total: total,
-                        onCheckout: () => _handleCheckout(
-                          context,
-                          ref,
-                          authUser,
-                          profileAsync,
-                          cartItems,
-                        ),
+                        onCheckout: () => _handleCheckout(context, authUser),
                       ),
                     ],
                   );
@@ -555,13 +161,8 @@ class CartScreen extends ConsumerWidget {
                             child: _OrderSummaryPanel(
                               total: total,
                               itemCount: itemCount,
-                              onCheckout: () => _handleCheckout(
-                                context,
-                                ref,
-                                authUser,
-                                profileAsync,
-                                cartItems,
-                              ),
+                              onCheckout: () =>
+                                  _handleCheckout(context, authUser),
                             ),
                           ),
                         ],
@@ -823,7 +424,7 @@ class _OrderSummaryPanel extends StatelessWidget {
           const SizedBox(height: 8),
           Center(
             child: Text(
-              'Free delivery details confirmed at checkout',
+              'Next: choose where to deliver and how to pay',
               textAlign: TextAlign.center,
               style: TextStyle(color: Colors.grey[500], fontSize: 11),
             ),

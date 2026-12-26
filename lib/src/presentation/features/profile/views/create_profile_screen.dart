@@ -1,4 +1,5 @@
 import 'package:ezer_fresh/src/core/providers/providers.dart';
+import 'package:ezer_fresh/src/presentation/widgets/location_picker.dart';
 import 'package:ezer_fresh/src/presentation/widgets/profile_editing.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -19,7 +20,7 @@ class _CreateProfileScreenState extends ConsumerState<CreateProfileScreen> {
   final _formKey = GlobalKey<FormState>();
   final _nameController = TextEditingController();
   final _phoneController = TextEditingController();
-  Map<String, dynamic> _location = {};
+  DeliveryPlace? _place;
 
   bool _loading = true;
   bool _loadFailed = false;
@@ -65,21 +66,18 @@ class _CreateProfileScreenState extends ConsumerState<CreateProfileScreen> {
           : name;
       _phoneController.text =
           (data['contact'] as String?) ?? user.phoneNumber ?? '';
-      _location = {
-        for (final key in [
-          'address',
-          'apartmentSuite',
-          'latitude',
-          'longitude',
-        ])
-          if (data[key] != null) key: data[key],
-      };
+      _place = DeliveryPlace.fromMap(data);
     } catch (error) {
       debugPrint('Error loading profile: $error');
       // Never show an empty form here: saving it would erase their details.
       _loadFailed = true;
     }
     if (mounted) setState(() => _loading = false);
+  }
+
+  Future<void> _pickPlace() async {
+    final picked = await pickDeliveryPlace(context, current: _place);
+    if (picked != null && mounted) setState(() => _place = picked);
   }
 
   Future<void> _save() async {
@@ -91,7 +89,7 @@ class _CreateProfileScreenState extends ConsumerState<CreateProfileScreen> {
       await ref.read(firestoreServiceProvider).updateUserProfile(user.uid, {
         'name': _nameController.text.trim(),
         'contact': _phoneController.text.trim(),
-        ..._location,
+        ...?_place?.toMap(),
         if (user.email case final email?) 'email': email,
         'isProfileComplete': true,
       });
@@ -147,7 +145,7 @@ class _CreateProfileScreenState extends ConsumerState<CreateProfileScreen> {
   }
 
   Widget _buildForm() {
-    final address = (_location['address'] as String?)?.trim() ?? '';
+    final place = _place;
     return Form(
       key: _formKey,
       child: Align(
@@ -178,34 +176,36 @@ class _CreateProfileScreenState extends ConsumerState<CreateProfileScreen> {
                     helperMaxLines: 2,
                   ),
                 ),
-                _label('Delivery address (you can add it later)'),
-                OutlinedButton.icon(
-                  onPressed: _saving
-                      ? null
-                      : () async {
-                          final picked = await askForAddress(
-                            context,
-                            _location,
-                          );
-                          if (picked != null && mounted) {
-                            setState(() => _location = picked);
-                          }
-                        },
-                  icon: const Icon(Icons.location_on_outlined),
-                  label: Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      address.isEmpty ? 'Choose on the map' : address,
-                    ),
-                  ),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: _green,
-                    backgroundColor: Colors.white,
+                _label('Where should we deliver?'),
+                Material(
+                  color: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
                     side: const BorderSide(color: Color(0xFFD5DDD5)),
-                    padding: const EdgeInsets.all(16),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: ListTile(
+                    leading: const Icon(Icons.location_on, color: _green),
+                    title: Text(
+                      place?.address ?? 'Set your location',
+                      style: const TextStyle(fontWeight: FontWeight.w700),
                     ),
+                    subtitle: Text(
+                      place == null
+                          ? 'Use where you are now, or search'
+                          : place.details.isEmpty
+                          ? 'Tap to change'
+                          : place.details,
+                    ),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: _saving ? null : _pickPlace,
+                  ),
+                ),
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(12, 8, 12, 0),
+                  child: Text(
+                    'You can also skip this and choose when you order.',
+                    style: TextStyle(fontSize: 12, color: Colors.black54),
                   ),
                 ),
                 const SizedBox(height: 28),

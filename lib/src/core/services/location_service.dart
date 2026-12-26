@@ -1,7 +1,6 @@
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
-import 'package:geocoding/geocoding.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 
@@ -85,6 +84,10 @@ class LocationService {
     return deduped.join(', ');
   }
 
+  /// For showing to people here: every address is in Uganda.
+  static String shortAddress(String raw) =>
+      tidyAddress(raw).replaceFirst(RegExp(r',\s*Uganda$'), '');
+
   Future<Position> getCurrentLocation() async {
     bool serviceEnabled;
     LocationPermission permission;
@@ -109,7 +112,11 @@ class LocationService {
       );
     }
 
-    return Geolocator.getCurrentPosition();
+    return Geolocator.getCurrentPosition(
+      locationSettings: const LocationSettings(
+        timeLimit: Duration(seconds: 20),
+      ),
+    );
   }
 
   // Uses Places API (New) — the legacy Places Autocomplete/Details JSON
@@ -223,44 +230,44 @@ class LocationService {
     );
   }
 
-  Future<PlaceDetails?> getPlaceFromAddress(String address) async {
-    final query = address.trim();
-    if (query.isEmpty) return null;
-
-    try {
-      final locations = await locationFromAddress(query);
-      if (locations.isEmpty) return null;
-      final location = locations.first;
-      return PlaceDetails(
-        latitude: location.latitude,
-        longitude: location.longitude,
-        address: query,
-      );
-    } catch (e) {
-      debugPrint('Address lookup failed: $e');
-      return null;
-    }
-  }
-
+  /// The street or area name for a point on the map. Always returns something
+  /// a rider can use, because the coordinates are saved with it.
   Future<String> getAddressFromLatLng(double latitude, double longitude) async {
     try {
-      final placemarks = await placemarkFromCoordinates(latitude, longitude);
-      if (placemarks.isNotEmpty) {
-        final place = placemarks[0];
-        final parts = [
-          place.street,
-          place.subLocality,
-          place.locality,
-          place.country,
-        ].whereType<String>().where((part) => part.trim().isNotEmpty);
-        if (parts.isNotEmpty) {
-          final address = tidyAddress(parts.join(', '));
-          if (address.isNotEmpty) return address;
-        }
-      }
-    } catch (e) {
-      debugPrint('$e');
+      final response = await http
+          .get(
+            Uri.https('maps.googleapis.com', '/maps/api/geocode/json', {
+              'latlng': '$latitude,$longitude',
+              'key': _googleMapsApiKey,
+            }),
+          )
+          .timeout(const Duration(seconds: 10));
+      final body = jsonDecode(response.body) as Map<String, dynamic>;
+      final address = addressFromGeocode(body);
+      if (address != null) return address;
+      debugPrint('No address found: ${body['status']}');
+    } catch (error) {
+      debugPrint('Address lookup failed: $error');
     }
-    return 'Selected Location';
+    return 'Pinned location';
+  }
+
+  /// The best readable address in a Google geocoding response, skipping codes
+  /// such as "8HQP+Q6" that mean nothing to a rider.
+  @visibleForTesting
+  static String? addressFromGeocode(Map<String, dynamic> body) {
+    final plusCode = RegExp(r'^[0-9A-Z]{4,}\+[0-9A-Z]{2,}\s*');
+    for (final result in body['results'] as List<dynamic>? ?? const []) {
+      final types = (result as Map<String, dynamic>)['types'] as List? ?? [];
+      if (types.contains('plus_code')) continue;
+      final address = shortAddress(
+        (result['formatted_address'] as String? ?? '').replaceFirst(
+          plusCode,
+          '',
+        ),
+      );
+      if (address.isNotEmpty && address != 'Uganda') return address;
+    }
+    return null;
   }
 }

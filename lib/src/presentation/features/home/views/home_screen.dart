@@ -9,7 +9,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:ezer_fresh/src/presentation/widgets/responsive_layout.dart';
 
 class HomeScreen extends ConsumerWidget {
@@ -84,9 +83,7 @@ class HomeScreen extends ConsumerWidget {
               const SliverToBoxAdapter(child: SizedBox(height: 16)),
               _buildFeaturedProductsGrid(context, ref, '2'),
               SliverPadding(
-                padding: EdgeInsets.only(
-                  bottom: hasCartItems ? 180.0 : 32.0,
-                ),
+                padding: EdgeInsets.only(bottom: hasCartItems ? 180.0 : 32.0),
               ),
             ],
           ],
@@ -256,10 +253,7 @@ class HomeScreen extends ConsumerWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Expanded(
-          flex: 6,
-          child: _BannerCarousel(),
-        ),
+        const Expanded(flex: 6, child: _BannerCarousel()),
         const SizedBox(width: 16),
         Expanded(
           flex: 3,
@@ -284,7 +278,11 @@ class HomeScreen extends ConsumerWidget {
                       children: [
                         Row(
                           children: [
-                            const Icon(Icons.flash_on, color: Colors.amber, size: 20),
+                            const Icon(
+                              Icons.flash_on,
+                              color: Colors.amber,
+                              size: 20,
+                            ),
                             const SizedBox(width: 4),
                             Text(
                               'Express Delivery',
@@ -328,7 +326,11 @@ class HomeScreen extends ConsumerWidget {
                       children: [
                         Row(
                           children: [
-                            const Icon(Icons.eco, color: Color(0xFFE65100), size: 20),
+                            const Icon(
+                              Icons.eco,
+                              color: Color(0xFFE65100),
+                              size: 20,
+                            ),
                             const SizedBox(width: 4),
                             Text(
                               '100% Organic Fresh',
@@ -502,68 +504,30 @@ class _LocationBar extends ConsumerWidget {
     String uid,
     Map<String, dynamic>? profile,
   ) async {
-    final savedAddress = (profile?['address'] as String?)?.trim() ?? '';
-    final savedSuite = (profile?['apartmentSuite'] as String?)?.trim() ?? '';
-    final savedLat = (profile?['latitude'] as num?)?.toDouble();
-    final savedLng = (profile?['longitude'] as num?)?.toDouble();
-
-    final picked = await showModalBottomSheet<_PickedLocation>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (sheetContext) => Padding(
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.of(sheetContext).viewInsets.bottom,
-        ),
-        child: Container(
-          height: MediaQuery.sizeOf(sheetContext).height * 0.9,
-          decoration: const BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.only(
-              topLeft: Radius.circular(25),
-              topRight: Radius.circular(25),
-            ),
-          ),
-          child: LocationPicker(
-            initialAddress: savedAddress.isNotEmpty ? savedAddress : null,
-            initialLatLng: (savedLat != null && savedLng != null)
-                ? LatLng(savedLat, savedLng)
-                : null,
-            initialApartmentSuite: savedSuite.isNotEmpty ? savedSuite : null,
-            confirmButtonLabel: 'Save Address',
-            onLocationSelected: (latLng, address, apartmentSuite) {
-              Navigator.of(sheetContext).pop(
-                _PickedLocation(latLng, address, apartmentSuite),
-              );
-            },
-          ),
-        ),
-      ),
+    final picked = await pickDeliveryPlace(
+      context,
+      current: DeliveryPlace.fromMap(profile),
     );
-
     if (picked == null) return;
 
-    // Merge onto the existing profile rather than writing only the four
-    // location keys. FirestoreService mirrors whatever map it's handed into
-    // the local cache wholesale, so a partial write would leave a cached
-    // profile with no name/contact/role on it.
-    final merged = Map<String, dynamic>.from(profile ?? <String, dynamic>{})
-      ..['address'] = picked.address
-      ..['apartmentSuite'] = picked.apartmentSuite
-      ..['latitude'] = picked.latLng.latitude
-      ..['longitude'] = picked.latLng.longitude;
-
     try {
-      await ref.read(firestoreServiceProvider).setUserProfile(uid, merged);
+      await ref
+          .read(firestoreServiceProvider)
+          .updateUserProfile(uid, picked.toMap());
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Delivery address updated.')),
       );
     } catch (error) {
+      debugPrint('Could not save address: $error');
       if (!context.mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Could not save address: $error')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'That did not save. Check your internet and try again.',
+          ),
+        ),
+      );
     }
   }
 
@@ -597,14 +561,6 @@ class _LocationBar extends ConsumerWidget {
       onTap: () => _editLocation(context, ref, user.uid, profile),
     );
   }
-}
-
-class _PickedLocation {
-  final LatLng latLng;
-  final String address;
-  final String apartmentSuite;
-
-  const _PickedLocation(this.latLng, this.address, this.apartmentSuite);
 }
 
 class _LocationBarShell extends StatelessWidget {
@@ -741,22 +697,22 @@ class _BannerCarouselState extends State<_BannerCarousel> {
           // Keeps the sliding banner from repainting the rest of the page.
           child: RepaintBoundary(
             child: PageView.builder(
-            controller: _pageController,
-            onPageChanged: (index) => setState(() => _currentIndex = index),
-            itemCount: _banners.length,
-            itemBuilder: (context, index) {
-              return Container(
-                margin: const EdgeInsets.symmetric(horizontal: 4),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(25),
-                  image: DecorationImage(
-                    image: AssetImage(_banners[index]),
-                    fit: BoxFit.cover,
+              controller: _pageController,
+              onPageChanged: (index) => setState(() => _currentIndex = index),
+              itemCount: _banners.length,
+              itemBuilder: (context, index) {
+                return Container(
+                  margin: const EdgeInsets.symmetric(horizontal: 4),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(25),
+                    image: DecorationImage(
+                      image: AssetImage(_banners[index]),
+                      fit: BoxFit.cover,
+                    ),
                   ),
-                ),
-              );
-            },
-          ),
+                );
+              },
+            ),
           ),
         ),
         const SizedBox(height: 12),

@@ -14,6 +14,7 @@
 const { FieldValue, Timestamp } = require('firebase-admin/firestore');
 const { HttpsError } = require('firebase-functions/v2/https');
 const logger = require('firebase-functions/logger');
+const { anonymousPayment } = require('./account');
 const {
   MIN_AMOUNT,
   MAX_AMOUNT,
@@ -52,15 +53,7 @@ function createPayments({ db, client, callbackUrl, onReview }) {
         'Online payments must be between UGX 500 and UGX 10,000,000.',
       );
     }
-    // Prices may have moved since the cart was filled. Never charge an amount
-    // the customer has not seen.
-    if (Number(input.expectedTotal) !== order.totalAmount) {
-      throw new HttpsError(
-        'failed-precondition',
-        `Prices have changed. Your new total is UGX ${order.totalAmount.toLocaleString('en-US')}. Please review and try again.`,
-        { reason: 'price-changed', totalAmount: order.totalAmount },
-      );
-    }
+    requireSameTotal(input, order);
 
     const ref = payments.doc(paymentId);
     const isNew = await reserve(ref, uid, {
@@ -121,6 +114,52 @@ function createPayments({ db, client, callbackUrl, onReview }) {
     // confirm through the status endpoint like every other path.
     if (collection.status !== 'pending') await refresh(paymentId);
     return summary(await ref.get());
+  }
+
+  /** Places an order that the customer pays for in cash when it arrives. */
+  async function placeCashOrder(uid, input) {
+    const orderId = input?.orderId;
+    if (!UUID_PATTERN.test(orderId)) {
+      throw new HttpsError('invalid-argument', 'Invalid order reference.');
+    }
+    const ref = db.collection('orders').doc(orderId);
+    // A repeat after a lost connection must succeed even if prices moved.
+    const existing = await ref.get();
+    if (!existing.exists || existing.get('userId') !== uid) {
+      const order = await buildOrder(uid, input);
+      if (!String(order.customerPhone).trim()) {
+        throw new HttpsError(
+          'failed-precondition',
+          'Add your phone number so the rider can call you.',
+        );
+      }
+      if (order.totalAmount > MAX_AMOUNT) {
+        throw new HttpsError(
+          'failed-precondition',
+          'This order is too large. Please contact the shop.',
+        );
+      }
+      requireSameTotal(input, order);
+      await reserve(ref, uid, {
+        ...order,
+        status: 'Pending',
+        createdAt: FieldValue.serverTimestamp(),
+        paymentMethod: 'cash_on_delivery',
+      });
+    }
+    return { orderId };
+  }
+
+  function requireSameTotal(input, order) {
+    // Prices may have moved since the cart was filled. Never charge an amount
+    // the customer has not seen.
+    if (Number(input.expectedTotal) !== order.totalAmount) {
+      throw new HttpsError(
+        'failed-precondition',
+        `Prices have changed. Your new total is UGX ${order.totalAmount.toLocaleString('en-US')}. Please review and try again.`,
+        { reason: 'price-changed', totalAmount: order.totalAmount },
+      );
+    }
   }
 
   /** Prices the cart from the products collection, never from the client. */
@@ -188,8 +227,8 @@ function createPayments({ db, client, callbackUrl, onReview }) {
   }
 
   /**
-   * Saves a new payment, limiting how often one account can trigger prompts
-   * (each attempt can buzz someone's phone). Returns false for a repeat.
+   * Saves a new payment or cash order, limiting how often one account can do
+   * so (each one buzzes someone's phone). Returns false for a repeat.
    */
   async function reserve(ref, uid, data) {
     const limitRef = db.collection('paymentLimits').doc(uid);
@@ -197,7 +236,7 @@ function createPayments({ db, client, callbackUrl, onReview }) {
       const [existing, limit] = await tx.getAll(ref, limitRef);
       if (existing.exists) {
         if (existing.get('userId') !== uid) {
-          throw new HttpsError('permission-denied', 'Not your payment.');
+          throw new HttpsError('permission-denied', 'This belongs to another account.');
         }
         return false;
       }
@@ -208,7 +247,7 @@ function createPayments({ db, client, callbackUrl, onReview }) {
       if (recent.length >= MAX_ATTEMPTS) {
         throw new HttpsError(
           'resource-exhausted',
-          'Too many payment attempts. Please wait a few minutes and try again.',
+          'Too many attempts. Please wait a few minutes and try again.',
         );
       }
       tx.set(limitRef, { attempts: [...recent, now] });
@@ -281,6 +320,7 @@ function createPayments({ db, client, callbackUrl, onReview }) {
         updatedAt: now,
         ...(marzpayUuid ? { marzpayUuid, sandbox } : {}),
         ...(status === 'completed' ? { completedAt: now, orderId: paymentId } : {}),
+        ...(status === 'failed' ? forgetDeletedCustomer(payment) : {}),
       });
       if (status === 'completed') {
         tx.create(db.collection('orders').doc(paymentId), {
@@ -359,8 +399,17 @@ function createPayments({ db, client, callbackUrl, onReview }) {
     return db.runTransaction(async (tx) => {
       const payment = await tx.get(ref);
       if (payment.get('status') !== 'pending') return;
-      tx.update(ref, { status: 'expired', updatedAt: FieldValue.serverTimestamp() });
+      tx.update(ref, {
+        status: 'expired',
+        updatedAt: FieldValue.serverTimestamp(),
+        ...forgetDeletedCustomer(payment),
+      });
     });
+  }
+
+  /** The customer deleted their account while this payment was open. */
+  function forgetDeletedCustomer(payment) {
+    return payment.get('order.customerDeleted') === true ? anonymousPayment : {};
   }
 
   function summary(snapshot) {
@@ -371,7 +420,7 @@ function createPayments({ db, client, callbackUrl, onReview }) {
     };
   }
 
-  return { start, check, handleWebhook, reconcile };
+  return { start, check, placeCashOrder, handleWebhook, reconcile };
 }
 
 module.exports = { createPayments };

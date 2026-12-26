@@ -22,14 +22,27 @@ enum PaymentStatus {
   };
 }
 
-/// A payment that could not be started, with a message for the customer.
+/// Accepts the same formats as `normalizeUgandanPhone` in
+/// functions/marzpay.js, which has the final say.
+bool isUgandanMobileNumber(String value) => RegExp(
+  r'^(\+?256|0)?7\d{8}$',
+).hasMatch(value.replaceAll(RegExp(r'[\s\-().]'), ''));
+
+/// A payment or order that could not be started, with a message for the customer.
 class PaymentException implements Exception {
   final String message;
 
   /// The shop's prices differ from the ones in the cart.
   final bool priceChanged;
 
-  const PaymentException(this.message, {this.priceChanged = false});
+  /// The connection dropped, so the order may have arrived after all.
+  final bool unclear;
+
+  const PaymentException(
+    this.message, {
+    this.priceChanged = false,
+    this.unclear = false,
+  });
 
   @override
   String toString() => message;
@@ -52,31 +65,70 @@ class PaymentService {
       return await _call('startPayment', {
         'paymentId': paymentId,
         'phone': phone,
-        'items': [
-          for (final entry in quantities.entries)
-            {'productId': entry.key, 'quantity': entry.value},
-        ],
+        'items': _lines(quantities),
         'expectedTotal': expectedTotal,
         'delivery': delivery,
       });
     } on FirebaseFunctionsException catch (error) {
-      const connectionCodes = {
-        'unavailable',
-        'deadline-exceeded',
-        'internal',
-        'unknown',
-      };
-      if (!connectionCodes.contains(error.code)) {
-        final details = error.details;
-        throw PaymentException(
-          error.message ?? 'The payment could not be started.',
-          priceChanged: details is Map && details['reason'] == 'price-changed',
-        );
-      }
+      final refusal = _refusal(error, 'The payment could not be started.');
+      if (refusal != null) throw refusal;
       // The connection dropped, so the request may or may not have arrived.
       // Ask before letting the customer try again and risk paying twice.
       return _recover(paymentId);
     }
+  }
+
+  /// Places an order paid in cash on delivery. Safe to repeat with the same
+  /// [orderId]: the server places it only once.
+  Future<void> placeCashOrder({
+    required String orderId,
+    required Map<String, int> quantities,
+    required int expectedTotal,
+    required Map<String, dynamic> delivery,
+  }) async {
+    try {
+      await _functions
+          .httpsCallable(
+            'placeCashOrder',
+            options: HttpsCallableOptions(timeout: const Duration(seconds: 30)),
+          )
+          .call<Object?>({
+            'orderId': orderId,
+            'items': _lines(quantities),
+            'expectedTotal': expectedTotal,
+            'delivery': delivery,
+          });
+    } on FirebaseFunctionsException catch (error) {
+      throw _refusal(error, 'The order could not be placed.') ??
+          const PaymentException(
+            'The connection was lost. Tap the button again. You will not get two orders.',
+            unclear: true,
+          );
+    }
+  }
+
+  List<Map<String, Object>> _lines(Map<String, int> quantities) => [
+    for (final entry in quantities.entries)
+      {'productId': entry.key, 'quantity': entry.value},
+  ];
+
+  /// The server's own "no", or null when the connection failed instead.
+  PaymentException? _refusal(
+    FirebaseFunctionsException error,
+    String fallback,
+  ) {
+    const connectionCodes = {
+      'unavailable',
+      'deadline-exceeded',
+      'internal',
+      'unknown',
+    };
+    if (connectionCodes.contains(error.code)) return null;
+    final details = error.details;
+    return PaymentException(
+      error.message ?? fallback,
+      priceChanged: details is Map && details['reason'] == 'price-changed',
+    );
   }
 
   Future<PaymentStatus> _recover(String paymentId) async {

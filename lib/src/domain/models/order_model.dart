@@ -77,10 +77,16 @@ class OrderModel {
 
   bool get isPaid => paymentStatus == 'paid';
 
+  /// What the customer sees on their own order.
+  String get customerPaymentLabel =>
+      paymentStatus == null ? 'Cash on delivery' : paymentLabel;
+
   String get paymentLabel => switch (paymentStatus) {
     'paid' => 'Paid by Mobile Money',
     'test' => 'TEST payment, no money received',
-    _ => 'Not paid, collect on delivery',
+    _ => orderStatus == OrderStatus.completed
+        ? 'Cash on delivery'
+        : 'Not paid yet, collect cash on delivery',
   };
 
   OrderStatus get orderStatus => OrderStatus.fromString(status);

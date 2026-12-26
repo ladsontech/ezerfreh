@@ -28,7 +28,7 @@ class _Auth extends Fake implements AuthService {
 
 class _Doc extends Fake implements DocumentSnapshot {
   @override
-  Object? data() => {'name': 'Customer', 'address': 'Plot 1', 'role': 'customer'};
+  Object? data() => {'name': 'Customer', 'address': 'Plot 1', 'latitude': 0.3, 'longitude': 32.5, 'role': 'customer'};
 }
 
 class _Store extends Fake implements FirestoreService {
@@ -90,6 +90,9 @@ void main() {
         'name': 'Sample Person',
         'contact': '0772123456',
         'address': 'Plot 1',
+        'apartmentSuite': '',
+        'latitude': 0.3,
+        'longitude': 32.5,
         'isProfileComplete': true,
       },
     ]);

@@ -272,7 +272,7 @@ class ProductDetailScreen extends ConsumerWidget {
                                         ),
                                         const SizedBox(width: 6),
                                         Text(
-                                          '/ ${product.unit}',
+                                          product.perUnit,
                                           style: GoogleFonts.plusJakartaSans(
                                             fontSize: 14,
                                             color: const Color(0xFF7A7F7A),
@@ -693,7 +693,7 @@ class _RelatedProductRow extends ConsumerWidget {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    'UGX ${currencyFormat.format(product.price)} / ${product.unit}',
+                    'UGX ${currencyFormat.format(product.price)} ${product.perUnit}',
                     style: GoogleFonts.plusJakartaSans(
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
