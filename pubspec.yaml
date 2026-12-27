@@ -62,7 +62,7 @@ flutter:
     - assets/spices.png
     - assets/tent.png
     - assets/banners/
-    # Read by google_fonts, so text never waits on a font download.
     - assets/fonts/
     - assets/onboarding/
     - assets/status/
+    - shorebird.yaml
